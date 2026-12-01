@@ -17,11 +17,24 @@ example:
 
 Use real paths without `~`, `..` or symlink components. Close and reopen the
 popup after editing this file. With no config or an empty array, searching
-shows a setup hint and never falls back to scanning home. Pick narrow folders:
-search visits up to 20,000 entries and shows up to 100 matching files, with
-notices for limits and unavailable folders. It matches filenames without regard
-to case, shows the parent path, and reads no file contents. Do not use it as a
-sandbox for directories that other users can modify concurrently.
+shows a setup hint and never falls back to scanning home. Search matches
+filenames without regard to case, shows the parent path, and reads no file
+contents. Do not use it as a sandbox for directories that other users can
+modify concurrently.
+
+### Change the scan limit
+
+By default, a search visits up to 20,000 entries. To change that limit, create
+`search.json` next to `roots.json`. For example, to remove the entry limit:
+
+```json
+{"maxEntries": 0}
+```
+
+A positive integer sets a custom limit. Close and reopen the drawer to apply
+changes. An unlimited scan can take longer in large folders; typing a new query
+or clearing it still cancels the old scan. Results still show at most 100
+matching files, and the drawer reports unavailable folders and truncation.
 
 ## Use the drawer
 

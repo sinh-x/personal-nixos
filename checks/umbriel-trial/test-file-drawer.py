@@ -14,8 +14,9 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, sys.argv.pop(1))
-from drawer import (MAX_RECENT, Results, SearchResult, State, StateStore,
-                    load_roots, open_file, search, set_pin, xdg_file)
+from drawer import (DEFAULT_MAX_ENTRIES, MAX_RECENT, Results, SearchResult,
+                    State, StateStore, load_max_entries, load_roots, open_file,
+                    search, set_pin, xdg_file)
 
 
 class FileDrawer(unittest.TestCase):
@@ -83,14 +84,30 @@ class FileDrawer(unittest.TestCase):
         self.assertEqual(len(found.notices), 2)
         self.assertTrue(all("unavailable" in notice for notice in found.notices))
 
+    def test_configured_scan_budget(self):
+        config = self.base / "search.json"
+        self.assertEqual(load_max_entries(config), 20_000)
+        config.write_text('{"maxEntries": 1}')
+        self.assertEqual(self.find(budget=load_max_entries(config)),
+                         SearchResult((self.first,), ("Search stopped after 1 entries.",)))
+        config.write_text('{"maxEntries": 0}')
+        unlimited = load_max_entries(config)
+        self.assertEqual(unlimited, 0)
+        self.assertEqual(self.find(budget=unlimited), SearchResult((self.first, self.second)))
+        for invalid in ('[]', '{}', '{"maxEntries": -1}', '{"maxEntries": true}',
+                        '{"maxEntries": 2.5}', '{"maxEntries": "0"}'):
+            config.write_text(invalid)
+            with self.assertRaises(ValueError):
+                load_max_entries(config)
+
     def test_limits_and_cancellation(self):
-        found = self.find(limit=1)
+        found = self.find(limit=1, budget=0)
         self.assertEqual(len(found.paths), 1)
         self.assertIn("first 1", found.notices[0])
-        self.assertEqual(self.find(budget=1), SearchResult((self.first,), ("Search stopped after 1 entries.",)))
         cancelled = Event()
         cancelled.set()
-        self.assertEqual(search(self.roots, "config", cancelled), SearchResult())
+        for budget in (0, DEFAULT_MAX_ENTRIES):
+            self.assertEqual(search(self.roots, "config", cancelled, budget=budget), SearchResult())
 
     def test_replaced_query_never_resolves_old_selection(self):
         rows = Results()

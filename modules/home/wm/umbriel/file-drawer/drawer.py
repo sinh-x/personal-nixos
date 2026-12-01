@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from threading import Event
 
 MAX_RESULTS = 100
-MAX_VISITS = 20_000
+DEFAULT_MAX_ENTRIES = 20_000
 MAX_PINS = 200
 MAX_RECENT = 30
 MAX_JSON = 2 * 1024 * 1024
@@ -57,6 +57,19 @@ def load_roots(path):
     return roots
 
 
+def load_max_entries(path):
+    try:
+        settings = read_json(path)
+    except FileNotFoundError:
+        return DEFAULT_MAX_ENTRIES
+    if not isinstance(settings, dict) or set(settings) != {"maxEntries"}:
+        raise ValueError("search.json must contain a maxEntries setting")
+    maximum = settings["maxEntries"]
+    if type(maximum) is not int or maximum < 0:
+        raise ValueError("maxEntries must be a nonnegative integer")
+    return maximum
+
+
 def require_kind(path, predicate):
     # lstat the components as well as the leaf: lstat alone would follow an
     # intermediate symlink. These are trusted local roots, not a sandbox
@@ -87,7 +100,7 @@ class SearchResult:
     notices: tuple = ()
 
 
-def search(roots, query, cancelled: Event, limit=MAX_RESULTS, budget=MAX_VISITS):
+def search(roots, query, cancelled: Event, limit=MAX_RESULTS, budget=DEFAULT_MAX_ENTRIES):
     if not query or cancelled.is_set():
         return SearchResult()
     if not roots:
@@ -121,11 +134,12 @@ def search(roots, query, cancelled: Event, limit=MAX_RESULTS, budget=MAX_VISITS)
                 for entry in entries:
                     if cancelled.is_set():
                         return SearchResult()
-                    if budget == 0:
-                        notices.append(f"Search stopped after {ceiling:,} entries.")
-                        pending.clear()
-                        break
-                    budget -= 1
+                    if ceiling:
+                        if budget == 0:
+                            notices.append(f"Search stopped after {ceiling:,} entries.")
+                            pending.clear()
+                            break
+                        budget -= 1
                     try:
                         if entry.is_dir(follow_symlinks=False):
                             pending.append(Path(entry.path))
