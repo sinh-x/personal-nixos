@@ -60,11 +60,12 @@ pkgs.runCommand "umbriel-trial" { nativeBuildInputs = [ pkgs.python3 ]; } ''
     home.home.file.".config/niri/config.kdl".source
   }
   python3 -B ${./test-controls.py} ${../../modules/home/wm/umbriel}
+  python3 -B ${./test-file-drawer.py} ${../../modules/home/wm/umbriel/file-drawer} -v
   # swaylock 1.8.6 deliberately returns 1 for help; bind the known interface
   # and version instead of treating this as a live-lock or readiness test.
   python3 -c 'import subprocess,sys; r=subprocess.run([sys.argv[1], "--help"], capture_output=True, text=True); text=r.stdout+r.stderr; assert r.returncode == 1 and "Usage: swaylock" in text and "--ready-fd" in text; v=subprocess.check_output([sys.argv[1], "--version"], text=True); assert v.strip() == "swaylock version 1.8.6"' ${pkgs.swaylock}/bin/swaylock
   test -e ${inputs.self.checks.${pkgs.stdenv.hostPlatform.system}.umbriel-session-wiring}
   mkdir "$out"
   cp diagnostics.json "$out/config-diagnostics.json"
-  echo '112 Niri source triggers, 111 Umbriel target chords (including NX-079), 17 rule dispositions, 8 workspaces; P3 negative fixtures and native configs checked; real capture/power/runtime parity unverified.' > "$out/summary"
+  echo '112 Niri source triggers, 111 Umbriel target chords (including NX-079), 17 rule dispositions, 8 workspaces; negative fixtures, file drawer behavior and native configs checked; live parity/UAT unverified.' > "$out/summary"
 ''
