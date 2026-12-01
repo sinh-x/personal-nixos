@@ -1,5 +1,6 @@
 {
   stdenvNoCC,
+  glib,
   gobject-introspection,
   gtk4,
   python3,
@@ -26,7 +27,7 @@ stdenvNoCC.mkDerivation {
     cat > "$out/bin/umbriel-file-drawer" <<EOF
     #!${stdenvNoCC.shell}
     export GDK_BACKEND=wayland
-    exec ${python}/bin/python3 -B "$out/share/umbriel-file-drawer/popup.py"
+    exec ${python}/bin/python3 -B "$out/share/umbriel-file-drawer/popup.py" ${glib.bin}/bin/gio
     EOF
     chmod +x "$out/bin/umbriel-file-drawer"
     runHook postInstall
