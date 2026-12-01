@@ -1,11 +1,19 @@
 {
   lib,
   adapter,
+  fileDrawer,
   homeDirectory,
   primary,
 }:
 let
-  bindings = import ./bindings.nix { inherit lib adapter homeDirectory; };
+  bindings = import ./bindings.nix {
+    inherit
+      lib
+      adapter
+      fileDrawer
+      homeDirectory
+      ;
+  };
   names = [
     "main-term"
     "main-browser"
