@@ -9,8 +9,9 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk, Pango
 
-from drawer import (IO_ERRORS, Results, State, StateStore, display, load_roots,
-                    open_file, search, set_pin, xdg_file)
+from drawer import (DEFAULT_MAX_ENTRIES, IO_ERRORS, Results, State, StateStore,
+                    display, load_max_entries, load_roots, open_file, search,
+                    set_pin, xdg_file)
 
 APP_ID = "io.github.sinh_x.UmbrielFileDrawer"
 
@@ -18,8 +19,9 @@ APP_ID = "io.github.sinh_x.UmbrielFileDrawer"
 class SearchWorker:
     """One worker with one replaceable pending query. Nothing scans on startup."""
 
-    def __init__(self, roots, deliver):
+    def __init__(self, roots, budget, deliver):
         self.roots = roots
+        self.budget = budget
         self.deliver = deliver
         self.condition = Condition()
         self.pending = None
@@ -44,7 +46,7 @@ class SearchWorker:
                     return
                 generation, query, cancelled = self.pending
                 self.pending = None
-            result = search(self.roots, query, cancelled)
+            result = search(self.roots, query, cancelled, budget=self.budget)
             if not cancelled.is_set():
                 GLib.idle_add(self.deliver, generation, result)
 
@@ -59,7 +61,7 @@ class Drawer(Gtk.ApplicationWindow):
         self.debounce = 0
         self.closed = self.busy = False
         self.store = StateStore(xdg_file("XDG_STATE_HOME", ".local/state", "state.json"))
-        self.state_error = self.root_error = ""
+        self.state_error = self.root_error = self.search_error = ""
         try:
             self.state = self.store.load()
         except IO_ERRORS:
@@ -71,7 +73,13 @@ class Drawer(Gtk.ApplicationWindow):
         except IO_ERRORS:
             self.roots = ()
             self.root_error = "Cannot read roots.json. Use a JSON list of absolute folder paths."
-        self.worker = SearchWorker(self.roots, self.show_search)
+        search_path = roots_path.with_name("search.json")
+        try:
+            budget = load_max_entries(search_path)
+        except IO_ERRORS:
+            budget = DEFAULT_MAX_ENTRIES
+            self.search_error = f"Invalid search.json. Using the default {budget:,}-entry limit."
+        self.worker = SearchWorker(self.roots, budget, self.show_search)
 
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         body.set_margin_top(16)
@@ -128,7 +136,9 @@ class Drawer(Gtk.ApplicationWindow):
         label.set_visible(bool(text))
 
     def update_warning(self):
-        self.message(self.warning, "\n".join(filter(None, (self.root_error, self.state_error))))
+        self.message(self.warning, "\n".join(filter(None, (
+            self.root_error, self.search_error, self.state_error,
+        ))))
 
     def on_close(self, _window):
         if self.busy:
