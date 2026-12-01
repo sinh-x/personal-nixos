@@ -17,17 +17,24 @@ pattern = re.compile(r'^\s*((?:(?:Mod|Ctrl|Alt|Shift)\+)+[A-Za-z0-9]+|Print|XF86
 source = pattern.findall(template) + pattern.findall(extras)
 assert len(source) == len(set(source)) == 112, (len(source), len(set(source)))
 records = manifest["bindings"]
-assert len(records) == 112
-assert {entry["source"] for entry in records} == set(source)
+drawer_chord = "Mod+Shift+E"
+assert drawer_chord not in source
+assert len(records) == 113
+assert {entry["source"] for entry in records} == set(source) | {drawer_chord}
 by_target = {}
 for entry in records:
-    assert entry["source"] in source
     target = entry["target"]
     if target in by_target:
         assert entry["binding"] == by_target[target]["binding"], "alias has inconsistent semantics"
     by_target[target] = entry
-assert len(by_target) == 110
+assert len(by_target) == 111
 assert set(config["keybinds"]) == set(by_target)
+assert config["general"]["mod_key"] == "Super"
+drawer = config["keybinds"][drawer_chord]
+assert drawer["repeat"] is False
+assert re.fullmatch(r"spawn-floating /nix/store/[^ /]+/bin/umbriel-file-drawer", drawer["action"])
+assert config["keybinds"]["Alt+F1"] == {"action": "spawn noctalia msg panel-toggle launcher"}
+assert config["keybinds"]["Mod+E"] == {"action": "spawn thunar"}
 # Store prefixes differ between manifest fixture and real installed helper.
 for target, record in by_target.items():
     binding = config["keybinds"][target]

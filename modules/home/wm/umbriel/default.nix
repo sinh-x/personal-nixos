@@ -49,8 +49,9 @@ let
       exec ${pkgs.python3}/bin/python3 -B ${./.}/capture.py "$@"
     '';
   };
+  fileDrawer = pkgs.callPackage ./file-drawer.nix { };
   desktop = import ./settings.nix {
-    inherit lib adapter;
+    inherit lib adapter fileDrawer;
     inherit (config.home) homeDirectory;
     primary = primaryOutput;
   };

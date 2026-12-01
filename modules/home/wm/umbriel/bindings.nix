@@ -1,6 +1,7 @@
 {
   lib,
   adapter,
+  fileDrawer,
   homeDirectory,
 }:
 let
@@ -17,6 +18,7 @@ let
     "Mod+X" = "spawn umbriel-controls power-menu";
     "Mod+A" = "spawn umbriel-capture menu";
     "Mod+E" = "spawn thunar";
+    "Mod+Shift+E" = "spawn-floating ${fileDrawer}/bin/umbriel-file-drawer";
     "Mod+Shift+W" = command "spawn browser";
     "Ctrl+Alt+W" = command "select all";
     "Ctrl+Alt+T" = command "select ghostty";
@@ -144,7 +146,9 @@ lib.mapAttrsToList (source: action: {
   binding = {
     inherit action;
   }
-  // lib.optionalAttrs (lib.hasPrefix "workspace-switch " action) { repeat = false; }
+  // lib.optionalAttrs (lib.hasPrefix "workspace-switch " action || source == "Mod+Shift+E") {
+    repeat = false;
+  }
   // lib.optionalAttrs (lib.hasPrefix "XF86" source) { allow_when_locked = true; }
   // lib.optionalAttrs (lib.hasInfix "Scroll" source) { cooldown_ms = 150; };
 }) actions

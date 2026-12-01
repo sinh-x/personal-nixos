@@ -19,6 +19,7 @@ let
   desktop = import ../../modules/home/wm/umbriel/settings.nix {
     inherit lib;
     adapter = "/fixture";
+    fileDrawer = "/fixture";
     homeDirectory = "/home/sinh";
     primary = "eDP-1";
   };
@@ -65,5 +66,5 @@ pkgs.runCommand "umbriel-trial" { nativeBuildInputs = [ pkgs.python3 ]; } ''
   test -e ${inputs.self.checks.${pkgs.stdenv.hostPlatform.system}.umbriel-session-wiring}
   mkdir "$out"
   cp diagnostics.json "$out/config-diagnostics.json"
-  echo '112 source triggers, 110 accepted target chords, 17 rule dispositions, 8 workspaces; P3 negative fixtures and native configs checked; real capture/power/runtime parity unverified.' > "$out/summary"
+  echo '112 Niri source triggers, 111 Umbriel target chords (including NX-079), 17 rule dispositions, 8 workspaces; P3 negative fixtures and native configs checked; real capture/power/runtime parity unverified.' > "$out/summary"
 ''
