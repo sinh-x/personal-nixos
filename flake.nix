@@ -110,6 +110,11 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    learning-management-tools = {
+      url = "git+file:///home/sinh/git-repos/sinh-x/tools/learning-management-tools";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     pa-platform = {
       url = "/home/sinh/git-repos/sinh-x/tools/pa-platform";
       inputs.nixpkgs.follows = "nixpkgs";

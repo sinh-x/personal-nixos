@@ -77,6 +77,8 @@ _final: prev:
   inherit (inputs.andafin-jira-mcp.packages.${prev.stdenv.hostPlatform.system}) andafin-jira-mcp;
   personal-google-mcp =
     inputs.personal-google-mcp.packages.${prev.stdenv.hostPlatform.system}.default;
+  learning-management-tools =
+    inputs.learning-management-tools.packages.${prev.stdenv.hostPlatform.system}.default;
 
   pa-platform = inputs.pa-platform.lib.mkPaPlatform prev.stdenv.hostPlatform.system {
     enablePiVimMode = true;

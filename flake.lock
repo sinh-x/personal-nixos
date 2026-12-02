@@ -1994,6 +1994,26 @@
         "type": "github"
       }
     },
+    "learning-management-tools": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1795963719,
+        "narHash": "sha256-D06/9nBhypKRoYhcE4/rPm1HD55jJEGrJ46eQx4RpBs=",
+        "ref": "refs/heads/develop",
+        "rev": "dfdc2f4c40f38fefc5a9456aa98258548d3a901f",
+        "revCount": 7,
+        "type": "git",
+        "url": "file:///home/sinh/git-repos/sinh-x/tools/learning-management-tools"
+      },
+      "original": {
+        "type": "git",
+        "url": "file:///home/sinh/git-repos/sinh-x/tools/learning-management-tools"
+      }
+    },
     "mandara": {
       "inputs": {
         "nixpkgs": [
@@ -2764,8 +2784,8 @@
         "properPiExtensions": "properPiExtensions"
       },
       "locked": {
-        "lastModified": 1795843317,
-        "narHash": "sha256-2jjpcFyB/3kq9d7Ctc7MtEDq8cJRx7bmujR63BKvnvY=",
+        "lastModified": 1796177570,
+        "narHash": "sha256-vbHsuuU2yzMadZ5wMr4iRsTXSo9HQWklg6OBsa+f5Ms=",
         "path": "/home/sinh/git-repos/sinh-x/tools/pa-platform",
         "type": "path"
       },
@@ -2797,17 +2817,17 @@
     },
     "piHostNixpkgs": {
       "locked": {
-        "lastModified": 1793540411,
-        "narHash": "sha256-fiPJ88izTVucjeo2EQ3jk4aWmLg03I1D4vxnX2QjEgE=",
+        "lastModified": 1795234589,
+        "narHash": "sha256-f/VVvxf5RsQgWVhUtefoca5ktVg0DA2bnkMOcmSnozo=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "0bb2eedc20e4739f29e8045034f2828ad7054f8f",
+        "rev": "2786a2a72088ecf32aea5b3ec52099e6a7cff78f",
         "type": "github"
       },
       "original": {
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "0bb2eedc20e4739f29e8045034f2828ad7054f8f",
+        "rev": "2786a2a72088ecf32aea5b3ec52099e6a7cff78f",
         "type": "github"
       }
     },
@@ -3002,6 +3022,7 @@
         "hyprland": "hyprland",
         "hyprland-plugins": "hyprland-plugins",
         "impermanence": "impermanence",
+        "learning-management-tools": "learning-management-tools",
         "mandara": "mandara",
         "nixpkgs": "nixpkgs_4",
         "nixpkgs-gurk": "nixpkgs-gurk",

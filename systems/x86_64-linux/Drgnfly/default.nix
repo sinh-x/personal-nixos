@@ -57,6 +57,7 @@ in
   imports = [
     ./timelapse/drgnfly-timelapse.nix
     inputs.pa-platform.nixosModules.pa-server
+    inputs.pa-platform.nixosModules.ppa-session-dashboard
     inputs.disko.nixosModules.disko
     ./disks.nix
     ./hardware-configuration.nix
@@ -173,10 +174,19 @@ in
   };
 
   services = {
-    # Boot-time loopback API; reuse the home-installed PA bundle and sinh's data.
+    # Personal-tool loopback ports: see docs/drgnfly-personal-tool-ports.md.
+    # Both PA services reuse the home-installed PA bundle and sinh's data.
     pa-server = {
       enable = true;
       user = "sinh";
+      port = 9848;
+      package = pkgs.pa-platform;
+    };
+
+    ppa-session-dashboard = {
+      enable = true;
+      user = "sinh";
+      port = 9849;
       package = pkgs.pa-platform;
     };
 

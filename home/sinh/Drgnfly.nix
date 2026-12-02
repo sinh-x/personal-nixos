@@ -26,6 +26,7 @@ in
       # openai-whisper # Speech-to-text temporarily deferred during the upgrade.
       pa-platform # PA platform with bundled Pi vimmode
       obsidian
+      learning-management-tools # lmt-ideas, lmt-organize-knowledge, lmt-setup-obsidian
       moneydance
       lgtm
       treehouse
