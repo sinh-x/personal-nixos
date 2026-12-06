@@ -6,6 +6,7 @@ import contextlib
 import fcntl
 import json
 import os
+import select
 import shlex
 import socket
 import stat
@@ -18,6 +19,7 @@ import unicodedata
 NAMES = ("main-term", "main-browser", "main-code", "chat", "email", "ext-term", "ext-browser", "ext-code")
 BROWSERS = frozenset(("vivaldi", "vivaldi-stable", "zen", "zen-twilight", "google-chrome", "google-chrome-stable", "com.google.chrome"))
 MAX_REPLY = 1024 * 1024
+SETTLE_SECONDS = 0.5
 
 
 class InvalidState(RuntimeError):
@@ -75,6 +77,57 @@ class IPC:
     def action(self, action, **fields):
         return self.request({"cmd": "action", "action": action, **fields})
 
+    @contextlib.contextmanager
+    def subscribe(self):
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.settimeout(3)
+            connection.connect(self.path)
+            connection.sendall(b'{"cmd":"subscribe","events":["outputs","workspaces"]}\n')
+            connection.setblocking(False)
+            yield EventFeed(connection)
+
+
+class EventFeed:
+    """Read bounded JSON lines without losing partial frames at a settle timer."""
+
+    def __init__(self, connection):
+        self.connection = connection
+        self.buffer = bytearray()
+        self.partial_since = None
+
+    def next_event(self, timeout):
+        deadline = time.monotonic() + timeout
+        while True:
+            end = self.buffer.find(b"\n") + 1
+            if end:
+                if end > MAX_REPLY:
+                    raise InvalidState("oversized event")
+                line = self.buffer[:end]
+                del self.buffer[:end]
+                self.partial_since = time.monotonic() if self.buffer else None
+                message = json.loads(line)
+                if (not isinstance(message, dict) or message.get("event") not in ("outputs", "workspaces")
+                        or "data" not in message):
+                    raise InvalidState("invalid placement event")
+                return message["event"], message["data"]
+            if len(self.buffer) >= MAX_REPLY:
+                raise InvalidState("oversized event")
+            now = time.monotonic()
+            if self.partial_since is not None and now - self.partial_since >= 3:
+                raise InvalidState("incomplete event")
+            readable, _, _ = select.select([self.connection], [], [], max(0, deadline - now))
+            if not readable:
+                return None
+            try:
+                chunk = self.connection.recv(min(65536, MAX_REPLY - len(self.buffer)))
+            except BlockingIOError:
+                return None
+            if not chunk:
+                raise InvalidState("placement event feed closed")
+            if not self.buffer:
+                self.partial_since = now
+            self.buffer.extend(chunk)
+
 
 def outputs(ipc):
     result = inventory(ipc.query("outputs"), "name", {"name", "enabled", "focused", "active_workspace"})
@@ -86,6 +139,64 @@ def outputs(ipc):
 
 def topology(ipc):
     return tuple(sorted(entry["name"] for entry in outputs(ipc)))
+
+
+def placement_projection(value):
+    # Keep capture/interactive output parsing separate. Config identity stays in
+    # memory only; never include raw output snapshots in diagnostics.
+    result = []
+    for entry in inventory(value, "name", {"name", "enabled"}):
+        enabled = entry["enabled"]
+        if type(enabled) is not bool:
+            raise InvalidState("invalid placement output flag")
+        identity = entry.get("config_name")
+        if identity is not None and identity != "":
+            identity = identifier(identity)
+        mode = None
+        if enabled:
+            modes = entry.get("modes")
+            if isinstance(modes, list) and all(
+                isinstance(item, dict) and type(item.get("current")) is bool for item in modes
+            ):
+                current = [item for item in modes if item["current"]]
+                if len(current) == 1:
+                    size = (current[0].get("width"), current[0].get("height"))
+                    if all(type(dimension) is int and dimension > 0 for dimension in size):
+                        mode = size
+        result.append((entry["name"], identity or None, enabled, mode))
+    return tuple(sorted(result))
+
+
+def placement_targets(projection, primary):
+    enabled = {name: mode for name, _, active, mode in projection if active}
+    if not enabled:
+        raise InvalidState("no enabled placement output")
+    if None in enabled.values():
+        raise InvalidState("enabled output lacks an unambiguous active mode")
+    external = [name for name in enabled if name != primary]
+    # No guess from advertised modes, scaled geometry, or focus.
+    def rank(name):
+        width, height = enabled[name]
+        return (-width * height, name)
+
+    destination = min(external, key=rank) if external else primary
+    return {name: destination if name.startswith("ext-") or primary not in enabled else primary for name in NAMES}
+
+
+class TopologySettle:
+    def __init__(self):
+        self.projection = None
+        self.due = None
+
+    def observe(self, projection, now):
+        if projection != self.projection:
+            self.projection = projection
+            # Preserve intermediate edges, even if the final projection equals
+            # the previous verified one (e.g. unplug/replug on one connector).
+            self.due = now + SETTLE_SECONDS
+
+    def ready(self, now):
+        return self.due is not None and now >= self.due
 
 
 def workspaces(ipc):

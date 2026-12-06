@@ -17,6 +17,12 @@ adapter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(adapter)
 
 
+def display(name, width=1920, height=1080, **fields):
+    return {"name": name, "enabled": True, "focused": name == "eDP-1", "active_workspace": "ws:main-term",
+            "config_name": name + " monitor", "modes": [{"width": width, "height": height, "current": True}],
+            **fields}
+
+
 def window(identifier, column=0, row=0, app="zen", title="same"):
     return {"id": identifier, "app_id": app, "title": title, "workspace": "main:1",
             "column": column, "row": row, "floating": False}
@@ -24,9 +30,7 @@ def window(identifier, column=0, row=0, app="zen", title="same"):
 
 class Fake:
     def __init__(self, connectors=("eDP-1", "DP-2")):
-        self.output_data = [{"name": name, "enabled": True, "focused": index == 0,
-                             "active_workspace": "main:1" if index == 0 else "ext:1"}
-                            for index, name in enumerate(connectors)]
+        self.output_data = [display(name) for name in connectors]
         self.workspace_data = [{"id": f"ws:{name}", "name": name, "named": True,
                                 "index": index + 1, "output": "eDP-1", "focused": index == 0}
                                for index, name in enumerate(adapter.NAMES)]
@@ -56,6 +60,72 @@ class Fake:
         elif action == "workspace-move-to-output":
             workspace = next(entry for entry in self.workspace_data if entry["name"] == fields["workspace"] and entry["output"] == fields["output"])
             workspace["output"] = fields["destination"]
+
+
+class PlacementFixtures(unittest.TestCase):
+    def test_rank_uses_enabled_active_pixel_area_and_connector_tie(self):
+        laptop = display("eDP-1", 3840, 2400)
+        smaller = display("DP-1", 2560, 1080, logical_size=[6000, 4000])
+        smaller["modes"].append({"width": 7680, "height": 4320, "current": False})
+        bigger = display("DP-2", 1920, 1600, logical_size=[960, 800])
+        disabled = display("DP-0", 7680, 4320, enabled=False)
+        for outputs, external, internal in (
+            ([laptop], "eDP-1", "eDP-1"),
+            ([laptop, smaller], "DP-1", "eDP-1"),
+            ([disabled, laptop, bigger, smaller], "DP-2", "eDP-1"),
+            ([display("DP-2", 1080, 2560), laptop, smaller], "DP-1", "eDP-1"),
+            ([disabled, bigger, smaller], "DP-2", "DP-2"),
+        ):
+            with self.subTest(external=external, internal=internal, count=len(outputs)):
+                targets = adapter.placement_targets(adapter.placement_projection(outputs), "eDP-1")
+                self.assertEqual(targets, {name: external if name.startswith("ext-") else internal for name in adapter.NAMES})
+
+    def test_block_on_missing_or_invalid_active_mode_or_no_enabled_outputs(self):
+        for modes in (None, [], [{"current": False}], [{"current": True, "width": True, "height": 5}],
+                      [{"current": True, "width": 0, "height": 5}], display("DP-1")["modes"] * 2):
+            projection = adapter.placement_projection([display("eDP-1"), display("DP-1", modes=modes)])
+            with self.assertRaisesRegex(adapter.InvalidState, "active mode"):
+                adapter.placement_targets(projection, "eDP-1")
+        with self.assertRaisesRegex(adapter.InvalidState, "no enabled"):
+            adapter.placement_targets(adapter.placement_projection([display("DP-1", enabled=False)]), "eDP-1")
+
+    def test_settle_preserves_edges_and_ignores_nonplacement_updates(self):
+        laptop, external = display("eDP-1"), display("DP-1")
+        before = adapter.placement_projection([laptop, external])
+        settle = adapter.TopologySettle()
+        settle.observe(before, 0)
+        self.assertFalse(settle.ready(0.49))
+        self.assertTrue(settle.ready(0.5))
+        settle.due = None  # watcher consumed this occurrence
+        cosmetic = dict(external, scale=2, powered=False, focused=True, active_workspace="ws:chat",
+                        logical_size=[960, 540], usable_area=[960, 500])
+        settle.observe(adapter.placement_projection([cosmetic, laptop]), 1)
+        self.assertIsNone(settle.due)
+        settle.observe(adapter.placement_projection([laptop]), 2)
+        settle.observe(before, 2.25)
+        self.assertFalse(settle.ready(2.74))
+        self.assertTrue(settle.ready(2.75))
+        replacement = adapter.placement_projection([laptop, dict(external, config_name="replacement")])
+        settle.observe(replacement, 3)
+        settle.observe(replacement, 3.25)  # duplicate does not extend quiet time
+        self.assertTrue(settle.ready(3.5))
+        self.assertNotEqual(before, replacement)
+        self.assertNotEqual(before, adapter.placement_projection([laptop, display("DP-1", 2560, 1440)]))
+
+    def test_subscription_frames_survive_timer_and_are_bounded(self):
+        sender, receiver = adapter.socket.socketpair()
+        with sender, receiver:
+            receiver.setblocking(False)
+            feed = adapter.EventFeed(receiver)
+            sender.sendall(b'{"event":"outputs",')
+            self.assertIsNone(feed.next_event(0))
+            sender.sendall(b'"data":[]}\n{"event":"workspaces","data":[]}\n')
+            self.assertEqual(feed.next_event(0), ("outputs", []))
+            self.assertEqual(feed.next_event(0), ("workspaces", []))
+            with mock.patch.object(adapter, "MAX_REPLY", 64):
+                sender.sendall(b'x' * 64)
+                with self.assertRaisesRegex(adapter.InvalidState, "oversized"):
+                    feed.next_event(0)
 
 
 class IPCFixtures(unittest.TestCase):
