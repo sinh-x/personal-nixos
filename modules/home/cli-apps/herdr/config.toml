@@ -10,12 +10,12 @@ name = "tokyo-night"
 [keys]
 # Ctrl+B is the primary action namespace; only previous_workspace and next_workspace lack prefix routes.
 prefix = "ctrl+b"
-# Global direct-key allowlist: only the four Alt+Shift+Arrow bindings below bypass Ctrl+B.
-# Directional semantics: prefix+Arrows focus panes once; Alt+Shift+Left/Right move between tabs and Alt+Shift+Up/Down move between workspaces.
-focus_pane_left = ["prefix+h", "prefix+left"]
-focus_pane_right = ["prefix+l", "prefix+right"]
-focus_pane_up = ["prefix+k", "prefix+up"]
-focus_pane_down = ["prefix+j", "prefix+down"]
+# Alt+Arrows focus panes directly; prefix+Arrows and prefix+h/j/k/l still work.
+# Alt+Shift+Left/Right switch tabs; Alt+Shift+Up/Down switch workspaces.
+focus_pane_left = ["prefix+h", "prefix+left", "alt+left"]
+focus_pane_right = ["prefix+l", "prefix+right", "alt+right"]
+focus_pane_up = ["prefix+k", "prefix+up", "alt+up"]
+focus_pane_down = ["prefix+j", "prefix+down", "alt+down"]
 previous_tab = ["prefix+p", "alt+shift+left"]
 next_tab = ["prefix+n", "alt+shift+right"]
 # Ctrl+B then Shift+Left/Right reorders the current tab.
