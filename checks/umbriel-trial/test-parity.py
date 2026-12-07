@@ -115,7 +115,8 @@ assert not set(config["environment"]) & {"XDG_CURRENT_DESKTOP", "XDG_SESSION_DES
 niri = niri_path.read_text()
 for daemon in ('spawn-at-startup "mako"', 'spawn-at-startup "awww-daemon"', 'spawn-at-startup "wl-paste"', 'spawn-at-startup "fcitx5"', '~/.config/niri/scripts/statusbar', 'sleep 1 && ~/.config/niri/scripts/wallpaper --default'):
     assert daemon not in niri, "duplicate unsupervised Niri shell startup"
-assert len(pattern.findall(niri)) == 112
+rendered = pattern.findall(niri)
+assert len(rendered) == len(source) and set(rendered) == set(source)
 assert '~/.config/niri/scripts/startup_apps' in niri
 niri_startup = niri_startup_path.read_text()
 assert re.findall(r'^([A-Za-z0-9-]+) &$', niri_startup, re.M) == ["discord", "signal-desktop", "Telegram", "viber"]

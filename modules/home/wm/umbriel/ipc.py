@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Bounded, typed Umbriel IPC adapters for NX-077. Never evaluate window titles."""
+"""Bounded, typed IPC for the Drgnfly Umbriel session. Never evaluate window titles."""
 
 import argparse
 import contextlib
 import fcntl
 import json
 import os
+import select
 import shlex
 import socket
 import stat
@@ -18,6 +19,9 @@ import unicodedata
 NAMES = ("main-term", "main-browser", "main-code", "chat", "email", "ext-term", "ext-browser", "ext-code")
 BROWSERS = frozenset(("vivaldi", "vivaldi-stable", "zen", "zen-twilight", "google-chrome", "google-chrome-stable", "com.google.chrome"))
 MAX_REPLY = 1024 * 1024
+SETTLE_SECONDS = 0.5
+RETRY_SECONDS = 5
+IPC_ERRORS = (OSError, ValueError, RecursionError)
 
 
 class InvalidState(RuntimeError):
@@ -75,6 +79,57 @@ class IPC:
     def action(self, action, **fields):
         return self.request({"cmd": "action", "action": action, **fields})
 
+    @contextlib.contextmanager
+    def subscribe(self):
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.settimeout(3)
+            connection.connect(self.path)
+            connection.sendall(b'{"cmd":"subscribe","events":["outputs","workspaces"]}\n')
+            connection.setblocking(False)
+            yield EventFeed(connection)
+
+
+class EventFeed:
+    """Read bounded JSON lines without losing partial frames at a settle timer."""
+
+    def __init__(self, connection):
+        self.connection = connection
+        self.buffer = bytearray()
+        self.partial_since = None
+
+    def next_event(self, timeout):
+        deadline = time.monotonic() + timeout
+        while True:
+            end = self.buffer.find(b"\n") + 1
+            if end:
+                if end > MAX_REPLY:
+                    raise InvalidState("oversized event")
+                line = self.buffer[:end]
+                del self.buffer[:end]
+                self.partial_since = time.monotonic() if self.buffer else None
+                message = json.loads(line)
+                if (not isinstance(message, dict) or message.get("event") not in ("outputs", "workspaces")
+                        or "data" not in message):
+                    raise InvalidState("invalid placement event")
+                return message["event"], message["data"]
+            if len(self.buffer) >= MAX_REPLY:
+                raise InvalidState("oversized event")
+            now = time.monotonic()
+            if self.partial_since is not None and now - self.partial_since >= 3:
+                raise InvalidState("incomplete event")
+            readable, _, _ = select.select([self.connection], [], [], max(0, deadline - now))
+            if not readable:
+                return None
+            try:
+                chunk = self.connection.recv(min(65536, MAX_REPLY - len(self.buffer)))
+            except BlockingIOError:
+                return None
+            if not chunk:
+                raise InvalidState("placement event feed closed")
+            if not self.buffer:
+                self.partial_since = now
+            self.buffer.extend(chunk)
+
 
 def outputs(ipc):
     result = inventory(ipc.query("outputs"), "name", {"name", "enabled", "focused", "active_workspace"})
@@ -88,8 +143,71 @@ def topology(ipc):
     return tuple(sorted(entry["name"] for entry in outputs(ipc)))
 
 
+def placement_projection(value):
+    # Keep capture/interactive output parsing separate. Config identity stays in
+    # memory only; never include raw output snapshots in diagnostics.
+    result = []
+    for entry in inventory(value, "name", {"name", "enabled"}):
+        enabled = entry["enabled"]
+        if type(enabled) is not bool:
+            raise InvalidState("invalid placement output flag")
+        identity = entry.get("config_name")
+        if identity is not None and identity != "":
+            identity = identifier(identity)
+        mode = None
+        if enabled:
+            modes = entry.get("modes")
+            if isinstance(modes, list) and all(
+                isinstance(item, dict) and type(item.get("current")) is bool for item in modes
+            ):
+                current = [item for item in modes if item["current"]]
+                if len(current) == 1:
+                    size = (current[0].get("width"), current[0].get("height"))
+                    if all(type(dimension) is int and dimension > 0 for dimension in size):
+                        mode = size
+        result.append((entry["name"], identity or None, enabled, mode))
+    return tuple(sorted(result))
+
+
+def placement_targets(projection, primary):
+    enabled = {name: mode for name, _, active, mode in projection if active}
+    if not enabled:
+        raise InvalidState("no enabled placement output")
+    if None in enabled.values():
+        raise InvalidState("enabled output lacks an unambiguous active mode")
+    external = [name for name in enabled if name != primary]
+
+    # No guess from advertised modes, scaled geometry, or focus.
+    def rank(name):
+        width, height = enabled[name]
+        return (-width * height, name)
+
+    destination = min(external, key=rank) if external else primary
+    return {name: destination if name.startswith("ext-") or primary not in enabled else primary for name in NAMES}
+
+
+class TopologySettle:
+    def __init__(self):
+        self.projection = None
+        self.due = None
+
+    def observe(self, projection, now):
+        if projection != self.projection:
+            self.projection = projection
+            # Preserve intermediate edges, even if the final projection equals
+            # the previous verified one (e.g. unplug/replug on one connector).
+            self.due = now + SETTLE_SECONDS
+
+    def ready(self, now):
+        return self.due is not None and now >= self.due
+
+
 def workspaces(ipc):
-    result = inventory(ipc.query("workspaces"), "id", {"id", "name", "named", "index", "output", "focused"})
+    return workspace_inventory(ipc.query("workspaces"))
+
+
+def workspace_inventory(value):
+    result = inventory(value, "id", {"id", "name", "named", "index", "output", "focused"})
     for entry in result:
         identifier(entry["output"])
         identifier(entry["name"])
@@ -105,7 +223,7 @@ def resolve_named(entries, name):
         raise InvalidState("unknown named workspace")
     matches = [entry for entry in entries if entry["named"] and entry["name"] == name]
     if len(matches) != 1:
-        raise InvalidState("missing or ambiguous named workspace")
+        raise InvalidState(f"missing or ambiguous named workspace: {name}")
     return matches[0]
 
 
@@ -237,36 +355,82 @@ def expel_bottom(ipc):
     ipc.action("window-consume-or-expel-right")
 
 
-def reconcile(ipc, primary="eDP-1"):
-    enabled = outputs(ipc)
-    names = sorted(entry["name"] for entry in enabled)
-    if not names:
-        raise InvalidState("no enabled output")
-    external = [name for name in names if name != primary]
-    destination = external[0] if external else primary
-    if destination not in names:
-        raise InvalidState("no valid workspace destination")
+def named_inventory(entries):
+    return {name: resolve_named(entries, name) for name in NAMES}
+
+
+def bindings(entries):
+    return {name: (entry["id"], entry["output"]) for name, entry in entries.items()}
+
+
+def placement_snapshot(ipc, projection):
     entries = workspaces(ipc)
-    focused = [entry for entry in entries if entry["focused"]]
-    initial = {name: resolve_named(entries, name) for name in NAMES}
-    for name in NAMES:
-        workspace = named(ipc, name)
-        if workspace["id"] != initial[name]["id"]:
-            raise InvalidState("workspace identity changed during assignment")
-        target = destination if name.startswith("ext-") else (primary if primary in names else destination)
-        if workspace["output"] == target:
-            continue
-        if topology(ipc) != tuple(names):
-            raise InvalidState("topology changed during workspace assignment")
-        ipc.action("workspace-move-to-output", destination=target, workspace=name, output=workspace["output"])
-    if len(focused) == 1:
-        current = [entry for entry in workspaces(ipc) if entry["id"] == focused[0]["id"]]
-        if len(current) == 1:
-            focus_workspace(ipc, current[0])
+    current = named_inventory(entries)
+    if placement_projection(ipc.query("outputs")) != projection:
+        raise InvalidState("outputs changed during workspace readback")
+    enabled = {name for name, _, active, _ in projection if active}
+    for name, workspace in current.items():
+        if workspace["output"] not in enabled:
+            raise InvalidState(f"workspace has no enabled source: {name}")
+    focused = [entry["id"] for entry in entries if entry["focused"]]
+    return current, focused[0] if len(focused) == 1 else None
+
+
+def verify_targets(current, targets):
+    for name, target in targets.items():
+        if current[name]["output"] != target:
+            raise InvalidState(f"workspace has not reached placement target: {name}")
+
+
+class WorkspaceMoves:
+    def __init__(self):
+        self.uncertain = None
+
+    def reconcile(self, ipc, projection, primary):
+        targets = placement_targets(projection, primary)
+        current, focus = placement_snapshot(ipc, projection)
+        expected = bindings(current)
+        original = next((name for name, (ws_id, _) in expected.items() if ws_id == focus), None)
+        restore = original is not None
+        moved = False
+        if self.uncertain is not None:
+            previous, name, binding = self.uncertain
+            if (previous, binding) == (projection, expected[name]):
+                raise InvalidState(f"unconfirmed native move; refusing unchanged replay: {name}")
+            self.uncertain = None
+
+        for name, target in targets.items():
+            ws_id, source = expected[name]
+            if source == target:
+                continue
+            # Each iteration starts with a fresh all-name readback (the preflight
+            # or the previous move's readback). Native actions can still race it.
+            self.uncertain = (projection, name, (ws_id, source))
+            ipc.action("workspace-move-to-output", destination=target, workspace=name, output=source)
+            current, next_focus = placement_snapshot(ipc, projection)
+            expected[name] = (ws_id, target)
+            observed = bindings(current)
+            if observed[name] == expected[name]:
+                self.uncertain = None
+            for candidate in NAMES:
+                if observed[candidate] != expected[candidate]:
+                    raise InvalidState(f"workspace identity or output changed during move: {candidate}")
+            # Focus may be unchanged or follow the moved workspace. Anything
+            # else is not ours to undo, including ambiguous focus.
+            restore = restore and next_focus is not None and next_focus in (focus, ws_id)
+            focus = next_focus
+            moved = True
+
+        verify_targets(current, targets)
+        if moved and restore and focus != current[original]["id"]:
+            focus_workspace(ipc, current[original])
+            after, _ = placement_snapshot(ipc, projection)
+            if bindings(after) != expected:
+                raise InvalidState("workspace bindings changed during focus restoration")
 
 
 @contextlib.contextmanager
-def routing_lock():
+def routing_lock(*, nonblocking=False):
     runtime = os.environ.get("XDG_RUNTIME_DIR", "")
     if not os.path.isabs(runtime):
         raise InvalidState("missing absolute private runtime")
@@ -280,7 +444,7 @@ def routing_lock():
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1 or info.st_mode & 0o077:
                 raise InvalidState("unsafe routing lock")
-            fcntl.flock(fd, fcntl.LOCK_EX)
+            fcntl.flock(fd, fcntl.LOCK_EX | (fcntl.LOCK_NB if nonblocking else 0))
             yield
         finally:
             os.close(fd)
@@ -288,55 +452,155 @@ def routing_lock():
         os.close(directory)
 
 
-def startup(ipc, primary, sleep=time.sleep):
-    # Like Niri, app startup needs the compositor, not the desktop shell.
-    # Noctalia keeps its independent encrypted-storage readiness guard.
-    # Do not hold the routing lock while waiting for readiness or settling apps.
-    deadline = time.monotonic() + 20
+def placement_diagnostic(error):
+    if isinstance(error, InvalidState):
+        return str(error)  # fixed messages and configured workspace names only
+    if isinstance(error, BlockingIOError):
+        return "workspace routing lock is busy"
+    return "placement IPC unavailable or malformed"
+
+
+def journal(message):
+    print(f"Umbriel workspaces: {message}", file=sys.stderr, flush=True)
+
+
+class WorkspaceWatcher:
+    def __init__(self, ipc, primary, clock=time.monotonic, log=journal):
+        self.ipc = ipc
+        self.primary = primary
+        self.clock = clock
+        self.log = log
+        self.settle = TopologySettle()
+        self.moves = WorkspaceMoves()
+        self.availability = None
+        self.retry = None
+        self.blocked = False
+        self.feed_down = False
+
+    def observe(self, event, value):
+        now = self.clock()
+        if event == "outputs":
+            self.settle.observe(placement_projection(value), now)
+            if self.feed_down:
+                self.log("placement event feed reconnected")
+                self.feed_down = False
+        elif self.blocked:
+            try:
+                available = bindings(named_inventory(workspace_inventory(value)))
+            except InvalidState:
+                available = None
+            if available is not None and available != self.availability:
+                self.retry = min(self.retry, now + SETTLE_SECONDS)
+            self.availability = available
+
+    def due(self):
+        return self.settle.due if self.settle.due is not None else self.retry
+
+    def tick(self):
+        now = self.clock()
+        if self.due() is None or now < self.due():
+            return
+        try:
+            fresh = placement_projection(self.ipc.query("outputs"))
+            self.settle.observe(fresh, self.clock())
+            if self.settle.due is not None and not self.settle.ready(self.clock()):
+                return
+            self.settle.due = None
+            with routing_lock(nonblocking=True):
+                self.moves.reconcile(self.ipc, fresh, self.primary)
+        except (InvalidState, *IPC_ERRORS) as error:
+            self.settle.due = None
+            if not self.blocked:
+                self.log(f"placement waiting: {placement_diagnostic(error)}")
+                self.blocked = True
+            self.retry = self.clock() + RETRY_SECONDS
+        else:
+            self.retry = None
+            self.blocked = False
+            self.availability = None
+            self.log("verified placement of all eight named workspaces")
+
+    def run_feed(self, feed):
+        # Do not treat reconnect as a topology change. If work is still pending,
+        # start a fresh quiet window once the initial output snapshot arrives.
+        first_output = True
+        initial_deadline = self.clock() + RETRY_SECONDS
+        while True:
+            now = self.clock()
+            if first_output and now >= initial_deadline:
+                raise InvalidState("no initial output event")
+            due = initial_deadline if first_output else self.due()
+            timeout = 1 if due is None else max(0, min(1, due - now))
+            # Consume queued edges before considering an action. A partial frame
+            # also postpones writes until completion or bounded reconnect.
+            message = feed.next_event(max(timeout, 0.1) if feed.buffer else timeout)
+            if message is not None:
+                self.observe(*message)
+                if first_output and message[0] == "outputs":
+                    first_output = False
+                    if self.settle.due is not None or self.retry is not None:
+                        self.settle.due = self.clock() + SETTLE_SECONDS
+            elif not first_output and not feed.buffer:
+                self.tick()
+
+    def watch(self, sleep=time.sleep):
+        while True:
+            try:
+                with self.ipc.subscribe() as feed:
+                    self.run_feed(feed)
+            except (InvalidState, *IPC_ERRORS) as error:
+                if not self.feed_down:
+                    self.log(f"placement event feed unavailable; reconnecting: {placement_diagnostic(error)}")
+                    self.feed_down = True
+                sleep(RETRY_SECONDS)
+
+
+def startup(ipc, primary, sleep=time.sleep, clock=time.monotonic):
+    # The watcher is the only placement writer. Login waits for settled output
+    # and reads back its desired placement, independently of Noctalia readiness.
+    deadline = clock() + 20
+    settle = TopologySettle()
+    launching = False
     while True:
         try:
-            if outputs(ipc):
+            try:
+                projection = placement_projection(ipc.query("outputs"))
+                targets = placement_targets(projection, primary)
+            except (InvalidState, *IPC_ERRORS):
+                settle = TopologySettle()
+                raise
+            settle.observe(projection, clock())
+            if settle.ready(clock()):
+                with routing_lock(nonblocking=True):
+                    current, _ = placement_snapshot(ipc, projection)
+                    verify_targets(current, targets)
+                    launching = True
+                    for app in ("discord", "signal-desktop", "Telegram", "viber"):
+                        ipc.action("spawn", command=app)
                 break
-        except (OSError, InvalidState):
-            pass
-        if time.monotonic() >= deadline:
-            raise InvalidState("compositor startup readiness timed out")
+            reason = "waiting for stable outputs"
+        except (InvalidState, *IPC_ERRORS) as error:
+            if launching:  # failures after spawning starts never replay the list
+                raise
+            reason = placement_diagnostic(error)
+        if clock() >= deadline:
+            raise InvalidState(f"login app startup skipped: {reason}")
         sleep(0.2)
-    with routing_lock():
-        reconcile(ipc, primary)
-        for argv in (["discord"], ["signal-desktop"], ["Telegram"], ["viber"]):
-            ipc.action("spawn", command=shlex.join(argv))
-    # Match Niri's terminal-last policy; this is not application readiness.
-    sleep(2)
-    with routing_lock():
-        route(ipc, "main-term")
+
+    sleep(2)  # match Niri's terminal-last policy; this is not app readiness
+    with routing_lock(nonblocking=True):
+        current, _ = placement_snapshot(ipc, projection)
+        target = current["main-term"]
+        focus_workspace(ipc, target)
+        after, focused = placement_snapshot(ipc, projection)
+        if bindings(after) != bindings(current) or focused != target["id"]:
+            raise InvalidState("main-term destination changed; Ghostty was not started")
         ipc.action("spawn", command="ghostty")
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("focus", "move", "spawn", "select", "tab", "expel", "reconcile", "startup", "watch"))
-    parser.add_argument("argument", nargs="?")
-    parser.add_argument("--primary", default="eDP-1")
-    args = parser.parse_args()
-    ipc = IPC()
+def interactive(ipc, args):
     if args.command == "select":
         select_window(ipc, args.argument)
-        return
-    if args.command == "startup":
-        startup(ipc, args.primary)
-        return
-    if args.command == "watch":
-        # Only connector enablement changes trigger routing. Focus/scale events
-        # must never continuously undo deliberately transferred workspaces.
-        previous = None
-        while True:
-            current = topology(ipc)
-            if current != previous:
-                with routing_lock():
-                    reconcile(ipc, args.primary)
-                previous = current
-            time.sleep(0.5)
         return
     with routing_lock():
         if args.command in ("focus", "move"):
@@ -349,13 +613,27 @@ def main():
             traverse(ipc, 1 if args.argument == "next" else -1)
         elif args.command == "expel":
             expel_bottom(ipc)
-        elif args.command == "reconcile":
-            reconcile(ipc, args.primary)
 
 
-if __name__ == "__main__":
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("command", choices=("focus", "move", "spawn", "select", "tab", "expel", "startup", "watch"))
+    parser.add_argument("argument", nargs="?")
+    parser.add_argument("--primary", default="eDP-1")
+    args = parser.parse_args()
+    if args.command in ("watch", "startup"):
+        try:
+            ipc = IPC()
+            if args.command == "watch":
+                WorkspaceWatcher(ipc, args.primary).watch()
+            else:
+                startup(ipc, args.primary)
+        except (InvalidState, KeyError, *IPC_ERRORS) as error:
+            journal(placement_diagnostic(error))
+            return 1
+        return 0
     try:
-        main()
+        interactive(IPC(), args)
     except (OSError, ValueError, KeyError, InvalidState, subprocess.SubprocessError) as error:
         print(f"Umbriel trial adapter: {error}", file=sys.stderr)
         # Only fixed diagnostics, never window titles, enter the notification.
@@ -364,4 +642,9 @@ if __name__ == "__main__":
                         "susssasa{sv}i", "Umbriel trial", "0", "", "Umbriel trial",
                         "Desktop action failed; see session log.", "0", "0", "6000"],
                        check=False, capture_output=True, timeout=3)
-        sys.exit(1)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

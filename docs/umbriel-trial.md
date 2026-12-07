@@ -16,8 +16,9 @@ The selected base adds the committed PA-server integration to the analysis's
 `31c03a9` baseline. Preserve that integration and existing lock nodes. Do not copy
 uncommitted state from the canonical checkout.
 
-The source baseline is 112 shortcut triggers, 17 window-rule blocks and eight
-named workspaces. Its template and shared extras are unchanged from analysis:
+The original NX-077 source baseline had 112 shortcut triggers, 17 window-rule
+blocks and eight named workspaces. Its template and shared extras matched the
+analysis at that point:
 
 - `modules/home/wm/niri/niri_config/config.kdl`: SHA-256
   `e928ee2929aa8078e574445ed69be55a4bdb86ed03ce93978780ba145bc29e65`.
@@ -91,9 +92,9 @@ During the d-74af86 implementation continuation, Sinh explicitly selected shared
 scrolling instead of a compositor patch. At the pinned Umbriel revision,
 `Mod+TouchpadScrollUp/Down` shares `Mod+WheelUp/Down` and its 150 ms cooldown.
 `Mod+Shift+touchpad` also moves columns between workspaces, unlike the unbound
-Niri input. Keep all 112 source triggers in the parity ledger; two pairs share
-one target each (110 target chords). This is an exact trial-only deviation, not
-UAT, general shortcut-waiver authority or a change to Niri.
+Niri input. Two pairs of translated source triggers share one target each.
+This is an exact trial-only deviation, not UAT, general shortcut-waiver authority
+or a change to Niri.
 
 Sinh also explicitly accepted `Mod+I` dismissing all active Noctalia notifications,
 rather than only one notification. `Mod+Shift+I` retains its all-dismiss behavior.
@@ -101,9 +102,13 @@ The pinned Noctalia CLI has all-dismiss but no single/latest-dismiss command. Th
 second exact difference applies only to the trial and is not general deviation
 approval.
 
+The current ledger covers all 112 Niri triggers and 111 Umbriel target chords
+(including the NX-079 drawer chord). Niri's Alt+Arrow focus shortcuts were
+removed by the Herdr navigation change; NX-082 does not reintroduce them.
+
 ## Translation and IPC contracts
 
-`modules/home/wm/umbriel/bindings.nix` is the executable 112-entry source-to-target
+`modules/home/wm/umbriel/bindings.nix` is the executable source-to-target
 shortcut ledger. `settings.nix` owns eight output-qualified workspace declarations,
 three unchanged mixed-DPI profiles and 17 rule dispositions. Sixteen rule blocks
 have candidate translations; the Drgnfly Zoom block remains unimplemented pending
@@ -126,20 +131,36 @@ moves use native column actions, not loops moving individual windows. These are
 candidate semantics requiring the fixed real Niri/trial comparison, not a claim
 of live parity from a binding count.
 
-All eight names are initially declared exactly once on the laptop. Startup and
-connector-enablement changes reconcile ext-* to the sorted first external, with
-laptop fallback. Focus-only updates do not undo deliberate workspace transfers.
+All eight names are initially declared exactly once on the laptop. On login and
+500 ms after the last observed output identity, enablement or active-size change,
+`umbriel-workspaces.service` verifies a fresh output snapshot and reconciles
+placement. The three `ext-*` names go to the enabled external with the most active
+pixels (width × height, ties by ascending connector name); the other five stay on
+the laptop. With no enabled external, all eight go on the laptop. With the laptop
+disabled, all eight use the same best-external fallback. Focus, scale, DPMS and
+manual workspace moves alone do not trigger healthy reconciliation. A replacement
+on the same connector must expose an identity change or a disconnect edge.
+
+The watcher moves native whole workspaces only, checks all eight name/ID/output
+bindings before and after moves, and avoids blind replay after an uncertain reply.
+It does not move individual windows, recreate names, or reload the compositor.
+If a name is missing or ambiguous, a source is stale, or the active mode cannot
+be verified, it waits for safe readback. A permanently missing name requires
+operator diagnosis; the watcher logs one blocker per unresolved placement episode
+without a desktop notification or service restart. Inspect it with
+`journalctl --user -u umbriel-workspaces.service -b`. Physical hotplug, workspace
+and window continuity, and same-connector swaps still require operator qualification.
+
 Routes use the current workspace output, not its ID prefix or original connector.
 Smart spawn requeries after focus/topology changes and refuses unresolved or
 substituted targets. The compositor supplies the launch token; an accepted IPC
-reply is not application readiness. Real concurrent-hotplug qualification remains
-required. Neither Niri nor Umbriel autostarts Vivaldi; it remains installed, and
-interactive browser launch still uses BROWSER/Zen. Like Niri, app autostart waits
-for compositor IPC, reconciles workspace placement, then launches Discord, Signal,
-Telegram and Viber. Logseq is no longer installed or autostarted by this
-configuration. After a two-second settling delay, it resolves `main-term` again
-and launches Ghostty last. Neither the
-bounded compositor-readiness wait nor the settling delay holds the routing lock.
+reply is not application readiness. Neither Niri nor Umbriel autostarts Vivaldi;
+it remains installed, and interactive browser launch still uses BROWSER/Zen.
+Umbriel's one-shot app autostart waits up to 20 seconds for verified placement,
+then launches Discord, Signal, Telegram and Viber. Logseq is no longer installed
+or autostarted. After a two-second delay, startup revalidates `main-term` and
+launches Ghostty last if the destination remains safe. Neither wait holds the
+routing lock.
 App startup does not wait for Noctalia: a locked keyring must not suppress the app
 sequence. Noctalia's encrypted-storage guard is unchanged and may still refuse the
 shell. The delay and accepted spawn replies do not prove app readiness or final
@@ -225,6 +246,47 @@ Before any operator trial:
 5. Qualify all-output lock security, refusal/duplicate/crash behavior and actual
    Hibernate/resume. Record unmet cases and exact deviations, then obtain separate
    independent review and owner disposition. A build cannot waive any of these.
+
+### NX-082: physical workspace placement on Drgnfly
+
+Use the exact independently reviewed candidate, after Sinh separately authorizes
+and performs test activation. Start with disposable tiled and floating windows
+on the named workspaces, and a pinned window if available. Compare workspace IDs
+and window membership locally before and after each case; share continuity
+results, not window titles or raw IDs. Pinned windows remain output-owned under
+native Umbriel semantics.
+
+| Case | Operator procedure and expected result |
+| --- | --- |
+| U1 — login, attach, detach | Log in laptop-only, verify all eight names on `eDP-1` and the normal app sequence once. Attach one enabled external, then detach it; verify only the `ext-*` group follows it when connected, all eight return to the laptop, the windows survive, and startup apps do not replay. |
+| U2 — ranking and focus | With two enabled externals, compare their active pixel areas and verify the higher-area target. If hardware permits an equal-area pair, verify the lexical connector tie-break. If safe to disable the laptop, verify all eight on the best external. Focus other workspaces and test DPMS without a topology change: neither should undo a manual workspace transfer. |
+| U3 — same connector | Deliberately move `ext-browser` off-target, then replace the external on the same connector, keeping the active size equal if possible. Verify an identity-change or absence event and a settled reassignment. If the IPC stream cannot distinguish the swap, record that coverage gap. |
+| U4 — missing name | If a name naturally disappears during disconnect, verify a single journal blocker and unchanged watcher invocation/restart count, no desktop alert and no unsafe placement. Verify recovery only if all names return uniquely. Do not delete workspaces or reload Umbriel to force this case. |
+
+Observe state with these read-only commands. The output-event trace prints only
+connector names, enabled states, active dimensions and identity-change flags;
+monitor identities are compared in memory, not printed. Run it before the swap.
+
+```sh
+umbriel workspaces --json | jq '[.[] | select(.named) | {name, output, window_count}]'
+systemctl --user show umbriel-workspaces.service -p ActiveState -p InvocationID -p NRestarts
+journalctl --user -b -u umbriel-workspaces.service --since '5 minutes ago' --no-pager
+
+timeout 60s umbriel subscribe outputs | jq --unbuffered -nc '
+  foreach inputs as $event ({prior:{}, rows:[]};
+    .prior as $before
+    | .prior = ($event.data | map({key:.name,value:.config_name}) | from_entries)
+    | .rows = [$event.data[] | .name as $name | {
+        connector:$name, enabled,
+        active:[.modes[] | select(.current) | [.width,.height]],
+        identity_changed:(($before | has($name)) and ($before[$name] != .config_name))
+      }];
+    .rows)'
+```
+
+Record the candidate commit, lock digest, toplevel output, time and each case's
+result. Stop if workspace/window continuity or routing fails, preserve redacted
+evidence, and leave missing hardware or unobserved failures marked not run.
 
 A failed trial must retain the Niri greeter entry. Log out and select Niri first.
 If the greeter is unusable, Sinh selects the previous known-good NixOS generation

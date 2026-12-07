@@ -41,6 +41,7 @@ let
   };
   home = trial.home-manager.users.sinh;
   shell = home.systemd.user.services.noctalia-umbriel;
+  placement = home.systemd.user.services.umbriel-workspaces;
   watcher = home.systemd.user.services.screenshot-watcher;
   niri = trial.modules.wm.niri;
   greeter = trial.services.greetd.settings;
@@ -127,6 +128,20 @@ assert shell.Unit.Before == [ "graphical-session.target" ];
 assert shell.Unit.PartOf == [ "umbriel-session.target" ];
 assert shell.Unit.BindsTo == [ "umbriel.service" ];
 assert shell.Install.WantedBy == [ "umbriel-session.target" ];
+assert !(baseline.home-manager.users.sinh.systemd.user.services ? umbriel-workspaces);
+assert placement.Unit.ConditionEnvironment == "XDG_CURRENT_DESKTOP=umbriel";
+assert placement.Unit.After == [ "umbriel.service" ];
+assert placement.Unit.PartOf == [ "umbriel-session.target" ];
+assert placement.Unit.BindsTo == [ "umbriel.service" ];
+assert placement.Install.WantedBy == [ "umbriel-session.target" ];
+assert placement.Unit.StartLimitIntervalSec == 120;
+assert placement.Unit.StartLimitBurst == 3;
+assert placement.Service.Restart == "on-failure";
+assert placement.Service.RestartSec == 10;
+assert builtins.length placement.Service.ExecStart == 1;
+assert lib.hasSuffix "/bin/umbriel-trial watch --primary eDP-1" (
+  builtins.head placement.Service.ExecStart
+);
 assert watcher.Unit.After == [ "niri-session.target" ];
 assert watcher.Unit.PartOf == [ "niri-session.target" ];
 assert watcher.Install.WantedBy == [ "niri-session.target" ];
