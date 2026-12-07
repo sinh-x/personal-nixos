@@ -129,11 +129,15 @@ in
           After = [ "umbriel.service" ];
           PartOf = [ "umbriel-session.target" ];
           BindsTo = [ "umbriel.service" ];
+          StartLimitIntervalSec = 120;
+          StartLimitBurst = 3;
         };
         Service = {
           ExecStart = "${adapter}/bin/umbriel-trial watch --primary ${primaryOutput}";
+          # Expected IPC/inventory failures stay inside the watcher. These
+          # limits are for unexpected process exits only.
           Restart = "on-failure";
-          RestartSec = 2;
+          RestartSec = 10;
           TimeoutStopSec = 5;
         };
         Install.WantedBy = [ "umbriel-session.target" ];

@@ -40,6 +40,7 @@ class Fake:
         self.focus_id = None
         self.actions = []
         self.after_focus = lambda: None
+        self.after_move = lambda: None
 
     def query(self, command):
         if command == "focused-window":
@@ -52,14 +53,34 @@ class Fake:
             self.focus_id = fields["window"]
         elif action == "workspace-switch":
             workspace = next(entry for entry in self.workspace_data if entry["name"] == fields["workspace"] and entry["output"] == fields["output"])
-            for output in self.output_data:
-                output["focused"] = output["name"] == fields["output"]
-                if output["focused"]:
-                    output["active_workspace"] = workspace["id"]
+            self.focus(workspace)
             self.after_focus()
         elif action == "workspace-move-to-output":
             workspace = next(entry for entry in self.workspace_data if entry["name"] == fields["workspace"] and entry["output"] == fields["output"])
             workspace["output"] = fields["destination"]
+            self.focus(workspace)
+            self.after_move()
+
+    def focus(self, workspace):
+        for entry in self.workspace_data:
+            entry["focused"] = entry["id"] == workspace["id"]
+        for output in self.output_data:
+            output["focused"] = output["name"] == workspace["output"]
+            if output["focused"]:
+                output["active_workspace"] = workspace["id"]
+
+    def place(self, moves=None):
+        (moves or adapter.WorkspaceMoves()).reconcile(self, adapter.placement_projection(self.output_data), "eDP-1")
+
+
+class Clock:
+    now = 0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
 
 
 class PlacementFixtures(unittest.TestCase):
@@ -128,6 +149,192 @@ class PlacementFixtures(unittest.TestCase):
                     feed.next_event(0)
 
 
+class WatcherFixtures(unittest.TestCase):
+    def setUp(self):
+        self.clock = Clock()
+        self.fake = Fake()
+        self.log = mock.Mock()
+        self.watcher = adapter.WorkspaceWatcher(self.fake, "eDP-1", self.clock, self.log)
+        patch = mock.patch.object(adapter, "routing_lock", side_effect=lambda **_: contextlib.nullcontext())
+        self.lock = patch.start()
+        self.addCleanup(patch.stop)
+
+    def outputs(self):
+        self.watcher.observe("outputs", self.fake.query("outputs"))
+
+    def advance(self, seconds):
+        self.clock.sleep(seconds)
+        self.watcher.tick()
+
+    def test_healthy_manual_transfer_waits_for_equal_final_edge_or_replacement(self):
+        self.outputs()
+        self.advance(0.5)
+        self.assertEqual(len(self.fake.actions), 4)  # three moves and one focus restore
+        self.fake.actions.clear()
+        browser = next(entry for entry in self.fake.workspace_data if entry["name"] == "ext-browser")
+        browser["output"] = "eDP-1"
+        self.fake.focus(browser)
+        self.fake.output_data[1].update(scale=2, powered=False)
+        self.outputs()
+        self.watcher.observe("workspaces", self.fake.query("workspaces"))
+        self.advance(1)
+        self.assertEqual(self.fake.actions, [])
+        monitor = self.fake.output_data.pop()
+        self.outputs()
+        self.advance(0.25)
+        self.fake.output_data.append(monitor)
+        self.outputs()
+        self.advance(0.25)
+        self.assertEqual(self.fake.actions, [])
+        self.advance(0.25)
+        expected = [("workspace-move-to-output", {"workspace": "ext-browser", "output": "eDP-1", "destination": "DP-2"})]
+        self.assertEqual(self.fake.actions, expected)
+        self.fake.actions.clear()
+        browser["output"] = "eDP-1"
+        monitor["config_name"] = "replacement-with-same-mode"
+        self.outputs()
+        self.advance(0.5)
+        self.assertEqual(self.fake.actions, expected)
+
+    def test_fresh_output_mismatch_restarts_settle(self):
+        self.outputs()
+        self.fake.output_data[1]["config_name"] = "changed-without-an-event-yet"
+        self.advance(0.5)
+        self.assertEqual(self.fake.actions, [])
+        self.lock.assert_not_called()
+        self.advance(0.5)
+        self.assertEqual(sum(action == "workspace-move-to-output" for action, _ in self.fake.actions), 3)
+
+    def test_missing_during_disconnect_waits_and_recovers_without_restart(self):
+        self.outputs()
+        self.advance(0.5)
+        self.fake.actions.clear()
+        self.log.reset_mock()
+        self.fake.output_data.pop()
+        missing = self.fake.workspace_data.pop()
+        # Temporarily evacuated workspaces can still be assigned to a different
+        # enabled connector during a swap; no writes even with valid sources.
+        self.fake.output_data.append(display("DP-7"))
+        for workspace in self.fake.workspace_data:
+            if workspace["output"] == "DP-2":
+                workspace["output"] = "DP-7"
+        self.outputs()
+        self.advance(0.5)
+        self.assertEqual(self.fake.actions, [])
+        self.log.assert_called_once_with("placement waiting: missing or ambiguous named workspace: ext-code")
+        self.advance(adapter.RETRY_SECONDS)
+        self.log.assert_called_once()
+        self.fake.workspace_data.append(dict(missing, output="eDP-1"))
+        self.watcher.observe("workspaces", self.fake.query("workspaces"))
+        self.advance(0.5)
+        self.assertFalse(self.watcher.blocked)
+        self.assertEqual(self.fake.actions[0], ("workspace-move-to-output", {"workspace": "ext-code", "output": "eDP-1", "destination": "DP-7"}))
+        self.assertEqual(self.log.call_args_list[-1], mock.call("verified placement of all eight named workspaces"))
+
+    def test_degraded_ipc_and_lock_contention_are_bounded(self):
+        self.lock.side_effect = BlockingIOError
+        self.outputs()
+        self.advance(0.5)
+        self.advance(1)
+        self.lock.assert_called_once_with(nonblocking=True)
+        self.log.assert_called_once_with("placement waiting: workspace routing lock is busy")
+        self.lock.side_effect = lambda **_: contextlib.nullcontext()
+        with mock.patch.object(self.fake, "query", side_effect=ValueError("must not enter journal")):
+            self.advance(adapter.RETRY_SECONDS)
+        self.log.assert_called_once()
+        self.assertEqual(self.fake.actions, [])
+        self.advance(adapter.RETRY_SECONDS)
+        self.assertFalse(self.watcher.blocked)
+
+    def test_feed_reconnect_without_changed_outputs_does_not_reapply(self):
+        class Finished(Exception):
+            pass
+
+        output = ("outputs", self.fake.query("outputs"))
+        self.outputs()
+        self.advance(0.5)
+        self.fake.workspace_data[-1]["output"] = "eDP-1"
+        self.fake.actions.clear()
+        waits = []
+        stale = SimpleNamespace(buffer=b"", next_event=mock.Mock(side_effect=OSError))
+        recovered = SimpleNamespace(buffer=b"", next_event=mock.Mock(side_effect=(output, None, Finished)))
+        self.fake.subscribe = mock.Mock(side_effect=(contextlib.nullcontext(stale), OSError, contextlib.nullcontext(recovered)))
+        with self.assertRaises(Finished):
+            self.watcher.watch(waits.append)
+        self.assertEqual(waits, [adapter.RETRY_SECONDS] * 2)
+        self.assertEqual(self.fake.actions, [])
+        self.assertEqual([call.args[0].split(":")[0] for call in self.log.call_args_list],
+                         ["verified placement of all eight named workspaces",
+                          "placement event feed unavailable; reconnecting", "placement event feed reconnected"])
+
+    def test_lost_reply_rechecks_instead_of_repeating_or_undoing_move(self):
+        self.fake.after_move = mock.Mock(side_effect=TimeoutError)
+        self.outputs()
+        self.advance(0.5)
+        self.assertEqual([fields["workspace"] for _, fields in self.fake.actions], ["ext-term"])
+        self.assertTrue(self.watcher.blocked)
+        self.fake.after_move = lambda: None
+        self.advance(adapter.RETRY_SECONDS)
+        self.assertFalse(self.watcher.blocked)
+        self.assertEqual([fields["workspace"] for action, fields in self.fake.actions if action == "workspace-move-to-output"],
+                         ["ext-term", "ext-browser", "ext-code"])
+
+
+class MoveFixtures(unittest.TestCase):
+    def test_noop_and_invalid_preflight_have_no_writes(self):
+        fake = Fake(("eDP-1",))
+        fake.place()
+        self.assertEqual(fake.actions, [])
+        for break_snapshot in (
+            lambda fake: fake.workspace_data.append(dict(fake.workspace_data[-1], id="duplicate-name")),
+            lambda fake: fake.workspace_data[-1].update(output="unplugged"),
+            lambda fake: fake.output_data[0].update(modes=[]),
+        ):
+            fake = Fake()
+            break_snapshot(fake)
+            with self.assertRaises(adapter.InvalidState):
+                fake.place()
+            self.assertEqual(fake.actions, [])
+
+    def test_stale_batch_stops_after_first_observed_change(self):
+        for transform in (
+            lambda fake: fake.workspace_data.pop(),
+            lambda fake: fake.workspace_data[-1].update(id="new-id"),
+            lambda fake: fake.workspace_data[-1].update(output="DP-2"),
+            lambda fake: fake.output_data[1].update(config_name="replacement"),
+            lambda fake: fake.workspace_data[-3].update(output="eDP-1"),
+        ):
+            fake = Fake()
+            first_move = fake.workspace_data[-3]
+            fake.after_move = lambda: transform(fake)
+            with self.assertRaises(adapter.InvalidState):
+                fake.place()
+            self.assertEqual(fake.actions, [("workspace-move-to-output", {"workspace": "ext-term", "output": "eDP-1", "destination": "DP-2"})])
+            self.assertEqual(first_move["id"], "ws:ext-term")
+
+    def test_uncertain_native_move_never_replays_when_still_unconfirmed(self):
+        fake = Fake()
+        fake.action = mock.Mock(side_effect=TimeoutError)
+        moves = adapter.WorkspaceMoves()
+        with self.assertRaises(TimeoutError):
+            fake.place(moves)
+        with self.assertRaisesRegex(adapter.InvalidState, "refusing unchanged replay: ext-term"):
+            fake.place(moves)
+        fake.action.assert_called_once()
+
+    def test_native_moves_keep_ids_and_do_not_undo_observed_competing_focus(self):
+        fake = Fake()
+        unrelated = dict(fake.workspace_data[0], id="unrelated", name="unrelated", named=False)
+        fake.workspace_data.append(unrelated)
+        before = {entry["id"] for entry in fake.workspace_data}
+        fake.after_move = lambda: fake.focus(unrelated)
+        fake.place()
+        self.assertEqual({entry["id"] for entry in fake.workspace_data}, before)
+        self.assertTrue(unrelated["focused"])
+        self.assertEqual(unrelated["output"], "eDP-1")
+        self.assertEqual([action for action, _ in fake.actions], ["workspace-move-to-output"] * 3)
+
+
 class IPCFixtures(unittest.TestCase):
     def test_transport_uses_typed_payload_and_rejects_bad_replies(self):
         payloads = (b'{"ok":null}\n', b'{"err":"stale"}\n', b'[]\n', b'{"ok":1}', b'invalid\n', b'x' * (adapter.MAX_REPLY + 1))
@@ -150,12 +357,16 @@ class IPCFixtures(unittest.TestCase):
 
     def test_startup_policy_does_not_depend_on_noctalia(self):
         fake = Fake()
-        sleep = mock.Mock()
-        with mock.patch.object(adapter, "routing_lock", side_effect=contextlib.nullcontext), \
+        fake.place()
+        fake.actions.clear()
+        clock = Clock()
+        sleep = mock.Mock(side_effect=clock.sleep)
+        with mock.patch.object(adapter, "routing_lock", side_effect=lambda **_: contextlib.nullcontext()), \
                 mock.patch.object(adapter.subprocess, "run", side_effect=AssertionError("shell must not be queried")) as run:
-            adapter.startup(fake, "eDP-1", sleep)
+            adapter.startup(fake, "eDP-1", sleep, clock)
         run.assert_not_called()
-        sleep.assert_called_once_with(2)
+        self.assertEqual(sleep.call_args_list, [mock.call(0.2)] * 3 + [mock.call(2)])
+        self.assertFalse(any(action == "workspace-move-to-output" for action, _ in fake.actions))
         spawns = [fields["command"] for action, fields in fake.actions if action == "spawn"]
         self.assertEqual(spawns, ["discord", "signal-desktop", "Telegram", "viber", "ghostty"])
         self.assertNotIn(("workspace-switch", {"workspace": "main-browser", "output": "eDP-1"}), fake.actions)
@@ -164,6 +375,9 @@ class IPCFixtures(unittest.TestCase):
 
     def test_startup_readiness_and_terminal_delay_are_outside_lock(self):
         fake = Fake()
+        fake.place()
+        fake.actions.clear()
+        clock = Clock()
         held = False
         waits = []
         original_query, original_action = fake.query, fake.action
@@ -182,8 +396,9 @@ class IPCFixtures(unittest.TestCase):
             return original_action(*args, **kwargs)
 
         @contextlib.contextmanager
-        def lock():
+        def lock(*, nonblocking):
             nonlocal held
+            self.assertTrue(nonblocking)
             self.assertFalse(held, "startup must not acquire a nested routing lock")
             held = True
             try:
@@ -194,14 +409,15 @@ class IPCFixtures(unittest.TestCase):
         def sleep(seconds):
             self.assertFalse(held)
             waits.append(seconds)
+            clock.sleep(seconds)
             if seconds == 2:
                 # A workspace transfer during the delay must be resolved afresh.
                 fake.workspace_data[0]["output"] = "DP-2"
 
         fake.query, fake.action = query, action
         with mock.patch.object(adapter, "routing_lock", side_effect=lock):
-            adapter.startup(fake, "eDP-1", sleep)
-        self.assertEqual(waits, [0.2, 2])
+            adapter.startup(fake, "eDP-1", sleep, clock)
+        self.assertEqual(waits, [0.2] * 4 + [2])
         self.assertEqual(fake.actions[-2], ("workspace-switch", {"workspace": "main-term", "output": "DP-2"}))
         self.assertFalse(held)
 
@@ -214,12 +430,39 @@ class IPCFixtures(unittest.TestCase):
                         output["enabled"] = False
                 else:
                     failed.query = mock.Mock(side_effect=OSError("fixture unavailable"))
-                with mock.patch.object(adapter.time, "monotonic", side_effect=(0, 21)), \
-                        mock.patch.object(adapter, "routing_lock") as lock:
-                    with self.assertRaisesRegex(adapter.InvalidState, "compositor startup readiness timed out"):
-                        adapter.startup(failed, "eDP-1", lambda _seconds: self.fail("slept after deadline"))
+                with mock.patch.object(adapter, "routing_lock") as lock:
+                    with self.assertRaisesRegex(adapter.InvalidState, "login app startup skipped"):
+                        adapter.startup(failed, "eDP-1", lambda _: self.fail("slept after deadline"),
+                                        mock.Mock(side_effect=(0, 21)))
                 lock.assert_not_called()
                 self.assertEqual(failed.actions, [])
+
+    def test_degraded_login_skips_all_apps_without_notification(self):
+        fake = Fake()
+        fake.workspace_data.pop()
+        clock = Clock()
+        with mock.patch.object(adapter, "routing_lock", side_effect=lambda **_: contextlib.nullcontext()):
+            with self.assertRaisesRegex(adapter.InvalidState, "login app startup skipped: .*ext-code"):
+                adapter.startup(fake, "eDP-1", clock.sleep, clock)
+        self.assertEqual(fake.actions, [])
+        for command in ("startup", "watch"):
+            with mock.patch.object(adapter.sys, "argv", ["adapter", command]), \
+                    mock.patch.object(adapter, "IPC", side_effect=OSError), \
+                    mock.patch.object(adapter, "journal") as journal, \
+                    mock.patch.object(adapter.subprocess, "run") as run:
+                self.assertEqual(adapter.main(), 1)
+                journal.assert_called_once()
+                run.assert_not_called()
+
+    def test_topology_change_during_terminal_focus_skips_only_ghostty(self):
+        fake = Fake(("eDP-1",))
+        fake.after_focus = lambda: fake.output_data.append(display("DP-7"))
+        clock = Clock()
+        with mock.patch.object(adapter, "routing_lock", side_effect=lambda **_: contextlib.nullcontext()):
+            with self.assertRaisesRegex(adapter.InvalidState, "outputs changed"):
+                adapter.startup(fake, "eDP-1", clock.sleep, clock)
+        self.assertEqual([fields["command"] for action, fields in fake.actions if action == "spawn"],
+                         ["discord", "signal-desktop", "Telegram", "viber"])
 
     def test_startup_dispatch_has_no_outer_routing_lock(self):
         fake = Fake()
@@ -233,8 +476,8 @@ class IPCFixtures(unittest.TestCase):
     def test_assignment_preflights_all_names(self):
         fake = Fake()
         fake.workspace_data.pop()
-        with self.assertRaises(adapter.InvalidState):
-            adapter.reconcile(fake)
+        with self.assertRaisesRegex(adapter.InvalidState, "ext-code"):
+            fake.place()
         self.assertEqual(fake.actions, [])
 
     def test_laptop_all_names_and_external_policy(self):
@@ -242,7 +485,10 @@ class IPCFixtures(unittest.TestCase):
                                         (("eDP-1", "HDMI-A-1", "DP-2"), "DP-2"), (("DP-2",), "DP-2")):
             with self.subTest(connectors=connectors):
                 fake = Fake(connectors)
-                adapter.reconcile(fake)
+                if "eDP-1" not in connectors:
+                    for workspace in fake.workspace_data:
+                        workspace["output"] = connectors[0]
+                fake.place()
                 self.assertEqual({entry["name"] for entry in fake.workspace_data}, set(adapter.NAMES))
                 for entry in fake.workspace_data:
                     expected = destination if entry["name"].startswith("ext-") or "eDP-1" not in connectors else "eDP-1"
@@ -271,7 +517,7 @@ class IPCFixtures(unittest.TestCase):
                                                      (("eDP-1", "DP-2"), False, "ext-term"),
                                                      (("eDP-1", "DP-2"), True, "main-term")):
             fake = Fake(connectors)
-            adapter.reconcile(fake)
+            fake.place()
             fake.actions.clear()
             if external_focus:
                 for entry in fake.output_data:
@@ -282,7 +528,7 @@ class IPCFixtures(unittest.TestCase):
 
     def test_topology_change_after_focus_never_spawns(self):
         fake = Fake()
-        adapter.reconcile(fake)
+        fake.place()
         fake.actions.clear()
         fake.after_focus = lambda: fake.output_data.pop()
         with self.assertRaises(adapter.InvalidState):
