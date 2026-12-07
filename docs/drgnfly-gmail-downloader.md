@@ -32,34 +32,23 @@ Activation and real-mailbox acceptance are separate operator actions.
 
 ## Executable and private storage
 
-The reusable option `sinh-x.cli-apps.gmail-downloader.enable` defaults to false.
-Its `executable` option is an absolute **string**, defaulting to:
+Drgnfly overrides `sinh-x.cli-apps.gmail-downloader.executable` with the absolute
+Nix store path to `bin/gmail-download` from `lmt-mail`. That package comes from
+NX's locked `learning-management-tools` flake input and uses NX's pinned nixpkgs.
+The wrapper calls that exact binary, not the `lmt-mail` offline archive reader,
+a checkout-built binary, or a `PATH` lookup. A missing/non-executable binary
+fails before either download; there is no runtime fetch, build, or authorization
+fallback. The archive and credentials are not Nix inputs.
 
-```text
-/home/sinh/git-repos/sinh-x/tools/learning-management/scripts/gmail-downloader/gmail-download
-```
+Drgnfly also installs the same package in Sinh's Home Manager profile. After
+activation, `gmail-download --help` and `lmt-mail --help` are available from the
+shell without accessing Gmail or the archive.
 
-NX builds an immutable Bash scheduling wrapper with store-referenced tooling.
-It does **not** package, copy or build the downloader, import its checkout into
-Nix, or read the archive during evaluation. A missing/non-executable binary fails
-before either download; there is no fetch, compile or authorization fallback.
-
-The local binary is mutable, operator-managed and not reproducibly pinned by NX.
-Keep that checkout available and reconcile its executable with reviewed upstream
-source before rollout/update. Learning-management owns source changes, dependency
-setup and builds. Its `scripts/gmail-downloader/README.md` documents Linux/POSIX
-storage, Go **1.26.8**, pinned `go.mod`/`go.sum`, and its own offline/race tests.
-With that toolchain and cached dependencies, its owner can separately authorize:
-
-```sh
-cd /home/sinh/git-repos/sinh-x/tools/learning-management/scripts/gmail-downloader
-CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off \
-  go build -o gmail-download ./cmd/gmail-download
-```
-
-Do not build/update this external checkout as an NX activation side effect.
-Moving/removing it requires an explicit NX executable-option change or restoring
-it through its owner, not silently selecting a different executable from `PATH`.
+The reusable module remains disabled by default and retains its previous
+absolute executable default for compatibility. Removing the Drgnfly override
+would reselect the old operator-managed binary; keep it and the previous system
+generation available until the packaged cutover is verified. Do not run a second
+downloader alongside the service or migrate any archive data during the switch.
 
 The external archive contains plaintext private data, credentials, manifests and
 run reports. None belong in Git, Nix inputs, the store, tickets or shared logs.
@@ -108,7 +97,7 @@ selection changes do not prune local originals.
 
 Network, quota and auth failures remain visible; the existing downloader owns
 bounded per-request retries. Expired/revoked grants require manual browser
-reauthorization under learning-management's documented procedure, independently
+reauthorization under Learning Management Tools' documented procedure, independently
 for the affected profile. External Google OAuth apps in Testing commonly have
 seven-day refresh-token expiry for Gmail scopes; security/admin changes can also
 revoke access. Do not add silent authorization, broaden readonly scopes or put
@@ -117,7 +106,7 @@ Stop the timer/service before owner-led authorization to avoid lock contention.
 
 ## Validate, activate and accept
 
-From the authenticated NX ticket checkout, without updating locks or activating:
+From the authenticated NX checkout, without updating locks or activating:
 
 ```sh
 nix build --offline --no-update-lock-file --no-write-lock-file --no-link .#checks.x86_64-linux.gmail-downloader
@@ -134,9 +123,12 @@ runtime systemd overlap/catch-up/logout behavior or real-account acceptance.
 
 Before rollout, review the exact candidate, generated units/wrapper and all other
 activation deltas; record a verified known-good system generation and backup
-readiness. **Enabling the timer may cause a download as soon as activation starts
-it**, so rollout consent must cover that possibility, not just a later manual run.
-Only Sinh runs privileged commands, manually, from this reviewed ticket checkout:
+readiness. Confirm that the generated wrapper points to the pinned `lmt-mail`
+package's `bin/gmail-download`. Before switching, pause the existing timer and
+let any in-flight download finish. **Enabling the timer may cause a download as
+soon as activation starts it**, so rollout consent must cover that possibility,
+not just a later manual run. Only Sinh runs privileged commands, manually, from
+this reviewed checkout:
 
 ```sh
 sudo sys test
@@ -175,7 +167,9 @@ is active and no downloader child remains.
 
 For system rollback, Sinh selects the recorded verified known-good generation via
 his approved system-generation procedure. Use an immediately previous generation
-only if it is that known-good one; do not guess. Alternatively apply the narrow
-reviewed module-disable change. Rollback does not undo downloaded data or OAuth
+only if it is that known-good one; do not guess. To roll back only the executable,
+pause the timer, let any active run finish, and have Sinh apply a reviewed
+configuration restoring the previous executable reference. Verify the loaded
+wrapper before resuming. Rollback does not undo downloaded data or OAuth
 changes. Never reset Git, overwrite unrelated edits or delete the private root as
 an activation rollback.

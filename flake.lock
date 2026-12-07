@@ -2001,11 +2001,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795963719,
-        "narHash": "sha256-D06/9nBhypKRoYhcE4/rPm1HD55jJEGrJ46eQx4RpBs=",
+        "lastModified": 1796365186,
+        "narHash": "sha256-CwMfRvZI0VuHLEuwCcqDYP1awGVx+gvDHOgqhVexxhI=",
         "ref": "refs/heads/develop",
-        "rev": "dfdc2f4c40f38fefc5a9456aa98258548d3a901f",
-        "revCount": 7,
+        "rev": "29a2dcbb74a6d2c118d9bef1cd27aad57135027f",
+        "revCount": 16,
         "type": "git",
         "url": "file:///home/sinh/git-repos/sinh-x/tools/learning-management-tools"
       },
@@ -2784,8 +2784,8 @@
         "properPiExtensions": "properPiExtensions"
       },
       "locked": {
-        "lastModified": 1796177570,
-        "narHash": "sha256-vbHsuuU2yzMadZ5wMr4iRsTXSo9HQWklg6OBsa+f5Ms=",
+        "lastModified": 1796548525,
+        "narHash": "sha256-cRSNLvT63bQb6y2llaxzf9cflan0qDB6K3keRIIfCm4=",
         "path": "/home/sinh/git-repos/sinh-x/tools/pa-platform",
         "type": "path"
       },

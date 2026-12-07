@@ -26,14 +26,6 @@ let
   manifest = pkgs.writeText "umbriel-source-ledger.json" (
     builtins.toJSON {
       inherit (desktop) bindings ruleLedger;
-      # NX-082 preserves the four shortcuts already added to Niri at 79eeb955;
-      # record the intentional differences without adding Umbriel bindings.
-      niriOnly = {
-        "Alt+Left" = "focus-column-left";
-        "Alt+Right" = "focus-column-right";
-        "Alt+Up" = "focus-window-up";
-        "Alt+Down" = "focus-window-down";
-      };
     }
   );
 in
@@ -75,5 +67,5 @@ pkgs.runCommand "umbriel-trial" { nativeBuildInputs = [ pkgs.python3 ]; } ''
   test -e ${inputs.self.checks.${pkgs.stdenv.hostPlatform.system}.umbriel-session-wiring}
   mkdir "$out"
   cp diagnostics.json "$out/config-diagnostics.json"
-  echo '116 Niri source triggers (4 Niri-only), 111 Umbriel target chords (including NX-079), 17 rule dispositions, 8 workspaces; negative fixtures, file drawer behavior and native configs checked; live parity/UAT unverified.' > "$out/summary"
+  echo '112 Niri source triggers, 111 Umbriel target chords (including NX-079), 17 rule dispositions, 8 workspaces; negative fixtures, file drawer behavior and native configs checked; live parity/UAT unverified.' > "$out/summary"
 ''

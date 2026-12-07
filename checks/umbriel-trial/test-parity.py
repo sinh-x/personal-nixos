@@ -15,14 +15,12 @@ diagnostics = json.loads(diagnostic_path.read_text())
 assert diagnostics["valid"] and not diagnostics["diagnostics"], diagnostics
 pattern = re.compile(r'^\s*((?:(?:Mod|Ctrl|Alt|Shift)\+)+[A-Za-z0-9]+|Print|XF86[A-Za-z0-9]+)(?:\s+[^\{]*)?\s*\{', re.M)
 source = pattern.findall(template) + pattern.findall(extras)
-assert len(source) == len(set(source)) == 116, (len(source), len(set(source)))
-niri_only = manifest["niriOnly"]
-assert len(niri_only) == 4 and niri_only.keys() <= set(source)
+assert len(source) == len(set(source)) == 112, (len(source), len(set(source)))
 records = manifest["bindings"]
 drawer_chord = "Mod+Shift+E"
 assert drawer_chord not in source
 assert len(records) == 113
-assert {entry["source"] for entry in records} == (set(source) - niri_only.keys()) | {drawer_chord}
+assert {entry["source"] for entry in records} == set(source) | {drawer_chord}
 by_target = {}
 for entry in records:
     target = entry["target"]
@@ -119,10 +117,6 @@ for daemon in ('spawn-at-startup "mako"', 'spawn-at-startup "awww-daemon"', 'spa
     assert daemon not in niri, "duplicate unsupervised Niri shell startup"
 rendered = pattern.findall(niri)
 assert len(rendered) == len(source) and set(rendered) == set(source)
-for chord, action in niri_only.items():
-    rule = rf"^\s*{re.escape(chord)}\s*\{{\s*{re.escape(action)};\s*\}}\s*$"
-    assert re.search(rule, template, re.M) and re.search(rule, niri, re.M), chord
-    assert chord not in config["keybinds"], chord
 assert '~/.config/niri/scripts/startup_apps' in niri
 niri_startup = niri_startup_path.read_text()
 assert re.findall(r'^([A-Za-z0-9-]+) &$', niri_startup, re.M) == ["discord", "signal-desktop", "Telegram", "viber"]

@@ -86,10 +86,14 @@ let
     route: !isPrefixed route && lib.elem "ctrl" (routeParts route) && lib.elem "alt" (routeParts route);
 
   approvedDirectAltBindings = [
+    "alt+down"
+    "alt+left"
+    "alt+right"
     "alt+shift+down"
     "alt+shift+left"
     "alt+shift+right"
     "alt+shift+up"
+    "alt+up"
   ];
   hasApprovedDirectAltBindings =
     bindings: sorted (lib.filter isDirectAlt bindings) == sorted approvedDirectAltBindings;
@@ -98,18 +102,22 @@ let
 
   expectedActionRoutes = {
     focus_pane_down = [
+      "alt+down"
       "prefix+down"
       "prefix+j"
     ];
     focus_pane_left = [
+      "alt+left"
       "prefix+h"
       "prefix+left"
     ];
     focus_pane_right = [
+      "alt+right"
       "prefix+l"
       "prefix+right"
     ];
     focus_pane_up = [
+      "alt+up"
       "prefix+k"
       "prefix+up"
     ];
@@ -195,7 +203,7 @@ assert lib.assertMsg (
   !hasApprovedDirectAltBindings (allBindings ++ [ "alt+x" ])
 ) "Herdr global validation must reject an extra direct Alt binding";
 assert lib.assertMsg (hasApprovedDirectAltBindings allBindings)
-  "Herdr direct Alt bindings must be exactly alt+shift+left/right/up/down";
+  "Herdr direct Alt bindings must be exactly Alt+Arrow and Alt+Shift+Arrow";
 assert lib.assertMsg (
   directCtrlAltBindings == [ ]
 ) "Herdr must not define direct Ctrl+Alt bindings";

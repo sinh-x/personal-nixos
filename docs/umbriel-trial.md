@@ -102,10 +102,9 @@ The pinned Noctalia CLI has all-dismiss but no single/latest-dismiss command. Th
 second exact difference applies only to the trial and is not general deviation
 approval.
 
-The four Alt+Arrow focus shortcuts added by Niri commit `79eeb955` are Niri-only.
-NX-082 records and checks their exact source and rendered actions without
-changing bindings in either compositor. The current ledger covers 116 Niri
-triggers and 111 Umbriel target chords (including the NX-079 drawer chord).
+The current ledger covers all 112 Niri triggers and 111 Umbriel target chords
+(including the NX-079 drawer chord). Niri's Alt+Arrow focus shortcuts were
+removed by the Herdr navigation change; NX-082 does not reintroduce them.
 
 ## Translation and IPC contracts
 
