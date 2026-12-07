@@ -1,7 +1,14 @@
 # Drgnfly home config - Emberroot clone with impermanence
 # This will be installed on the new 2TB SSD
-{ lib, pkgs, ... }:
+{
+  inputs,
+  lib,
+  pkgs,
+  ...
+}:
 let
+  lmtMail = inputs.learning-management-tools.packages.${pkgs.stdenv.hostPlatform.system}.lmt-mail;
+
   # Moneydance 2024.4 ships with Java 21; avoid the failing Java 25/JavaFX build.
   moneydance = pkgs.moneydance.override {
     openjdk25 = pkgs.openjdk21;
@@ -27,6 +34,7 @@ in
       pa-platform # PA platform with bundled Pi vimmode
       obsidian
       learning-management-tools # lmt-ideas, lmt-organize-knowledge, lmt-setup-obsidian
+      lmtMail # gmail-download, lmt-mail
       moneydance
       lgtm
       treehouse
@@ -122,7 +130,10 @@ in
       multiplexers.herdr.enable = true;
       editor.neovim.enable = true;
       backup.enable = true;
-      gmail-downloader.enable = true;
+      gmail-downloader = {
+        enable = true;
+        executable = "${lmtMail}/bin/gmail-download";
+      };
       nix.enable = true;
       tools = {
         asciinema.enable = true;
