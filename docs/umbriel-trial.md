@@ -248,6 +248,47 @@ Before any operator trial:
    Hibernate/resume. Record unmet cases and exact deviations, then obtain separate
    independent review and owner disposition. A build cannot waive any of these.
 
+### NX-082: physical workspace placement on Drgnfly
+
+Use the exact independently reviewed candidate, after Sinh separately authorizes
+and performs test activation. Start with disposable tiled and floating windows
+on the named workspaces, and a pinned window if available. Compare workspace IDs
+and window membership locally before and after each case; share continuity
+results, not window titles or raw IDs. Pinned windows remain output-owned under
+native Umbriel semantics.
+
+| Case | Operator procedure and expected result |
+| --- | --- |
+| U1 — login, attach, detach | Log in laptop-only, verify all eight names on `eDP-1` and the normal app sequence once. Attach one enabled external, then detach it; verify only the `ext-*` group follows it when connected, all eight return to the laptop, the windows survive, and startup apps do not replay. |
+| U2 — ranking and focus | With two enabled externals, compare their active pixel areas and verify the higher-area target. If hardware permits an equal-area pair, verify the lexical connector tie-break. If safe to disable the laptop, verify all eight on the best external. Focus other workspaces and test DPMS without a topology change: neither should undo a manual workspace transfer. |
+| U3 — same connector | Deliberately move `ext-browser` off-target, then replace the external on the same connector, keeping the active size equal if possible. Verify an identity-change or absence event and a settled reassignment. If the IPC stream cannot distinguish the swap, record that coverage gap. |
+| U4 — missing name | If a name naturally disappears during disconnect, verify a single journal blocker and unchanged watcher invocation/restart count, no desktop alert and no unsafe placement. Verify recovery only if all names return uniquely. Do not delete workspaces or reload Umbriel to force this case. |
+
+Observe state with these read-only commands. The output-event trace prints only
+connector names, enabled states, active dimensions and identity-change flags;
+monitor identities are compared in memory, not printed. Run it before the swap.
+
+```sh
+umbriel workspaces --json | jq '[.[] | select(.named) | {name, output, window_count}]'
+systemctl --user show umbriel-workspaces.service -p ActiveState -p InvocationID -p NRestarts
+journalctl --user -b -u umbriel-workspaces.service --since '5 minutes ago' --no-pager
+
+timeout 60s umbriel subscribe outputs | jq --unbuffered -nc '
+  foreach inputs as $event ({prior:{}, rows:[]};
+    .prior as $before
+    | .prior = ($event.data | map({key:.name,value:.config_name}) | from_entries)
+    | .rows = [$event.data[] | .name as $name | {
+        connector:$name, enabled,
+        active:[.modes[] | select(.current) | [.width,.height]],
+        identity_changed:(($before | has($name)) and ($before[$name] != .config_name))
+      }];
+    .rows)'
+```
+
+Record the candidate commit, lock digest, toplevel output, time and each case's
+result. Stop if workspace/window continuity or routing fails, preserve redacted
+evidence, and leave missing hardware or unobserved failures marked not run.
+
 A failed trial must retain the Niri greeter entry. Log out and select Niri first.
 If the greeter is unusable, Sinh selects the previous known-good NixOS generation
 from the boot menu. Do not remove previous generations while testing. No automatic
