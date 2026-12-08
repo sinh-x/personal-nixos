@@ -138,4 +138,47 @@ assert all(action["action"] not in ("suspend", "lock_and_suspend") for action in
 assert actions[1]["command"].endswith("/bin/umbriel-controls hibernate")
 assert noctalia["shell"]["session"]["power"]["suspend"] == actions[1]["command"]
 assert all(behavior["enabled"] is False for behavior in noctalia["idle"]["behavior"].values())
+# NX-083: keep the one default bar, preserve its start/end lanes and show the
+# requested readings as one native center group. These are rendered-TOML
+# assertions, not live bar or sensor observations.
+assert list(noctalia["bar"]) == ["default"]
+bar = noctalia["bar"]["default"]
+assert bar.get("position", "top") == "top"
+assert bar["start"] == ["launcher", "wallpaper", "workspaces"]
+assert bar["center"] == ["temp", "cpu", "ram", "disk", "clock"]
+assert bar["end"] == [
+    "media",
+    "tray",
+    "notifications",
+    "clipboard",
+    "network",
+    "bluetooth",
+    "volume",
+    "brightness",
+    "battery",
+    "control-center",
+    "session",
+]
+assert "clock" not in bar["start"] + bar["end"], "only the center clock should show the date/time"
+widgets = noctalia["widget"]
+for name, stat in (("temp", "cpu_temp"), ("cpu", "cpu_usage"), ("ram", "ram_pct"), ("disk", "disk_used_pct")):
+    widget = widgets[name]
+    assert widget["type"] == "sysmon", name
+    assert widget["stat"] == stat, name
+    assert widget["visualization"] == "none", name
+    assert widget["show_glyph"] is True, name
+    assert widget["show_value"] is True, name
+    assert widget["label_show_units"] is True, name
+    assert widget["peek"] is False, name
+assert widgets["disk"]["path"] == "/"
+assert widgets["clock"]["type"] == "clock"
+clock_format = widgets["clock"]["format"]
+assert clock_format == "{:%a %b %d, %Y · %H:%M:%S}", clock_format
+assert "%S" in clock_format, "clock must tick every second"
+assert "%Y" in clock_format and "%G" not in clock_format, "use the calendar year, not the ISO week-based year"
+monitor = noctalia["system"]["monitor"]
+assert float(monitor["cpu_poll_seconds"]) == 5.0
+assert float(monitor["cpu_temp_activity_threshold"]) == 60.0
+assert float(monitor["cpu_temp_critical_threshold"]) == 75.0
+assert "cpu_temp_sensor_path" not in monitor, "no hardcoded hwmon path"
 print("PASS: source/config inventory, exact deviations, 17 rule dispositions, 8 names and declared capture/power/storage safeguards; live parity unverified")

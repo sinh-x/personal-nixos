@@ -80,4 +80,86 @@ in
       };
     };
   };
+  # NX-083: keep one top bar per active output and show the requested readings
+  # as one native center group. Start/end stay at the pinned defaults; the CPU,
+  # RAM and disk readings reuse the System panel's shared monitor rather than a
+  # second poller.
+  bar.default = {
+    start = [
+      "launcher"
+      "wallpaper"
+      "workspaces"
+    ];
+    center = [
+      "temp"
+      "cpu"
+      "ram"
+      "disk"
+      "clock"
+    ];
+    end = [
+      "media"
+      "tray"
+      "notifications"
+      "clipboard"
+      "network"
+      "bluetooth"
+      "volume"
+      "brightness"
+      "battery"
+      "control-center"
+      "session"
+    ];
+  };
+  widget = {
+    temp = {
+      type = "sysmon";
+      stat = "cpu_temp";
+      visualization = "none";
+      show_glyph = true;
+      show_value = true;
+      label_show_units = true;
+      peek = false;
+    };
+    cpu = {
+      type = "sysmon";
+      stat = "cpu_usage";
+      visualization = "none";
+      show_glyph = true;
+      show_value = true;
+      label_show_units = true;
+      peek = false;
+    };
+    ram = {
+      type = "sysmon";
+      stat = "ram_pct";
+      visualization = "none";
+      show_glyph = true;
+      show_value = true;
+      label_show_units = true;
+      peek = false;
+    };
+    disk = {
+      type = "sysmon";
+      stat = "disk_used_pct";
+      path = "/";
+      visualization = "none";
+      show_glyph = true;
+      show_value = true;
+      label_show_units = true;
+      peek = false;
+    };
+    clock = {
+      type = "clock";
+      # %Y is the calendar year; %G would render the ISO week-based year.
+      format = "{:%a %b %d, %Y · %H:%M:%S}";
+    };
+  };
+  # Five-second host CPU sampling shared with the expanded System panel. The
+  # tint thresholds apply only to the temperature reading (60/75 °C).
+  system.monitor = {
+    cpu_poll_seconds = 5;
+    cpu_temp_activity_threshold = 60;
+    cpu_temp_critical_threshold = 75;
+  };
 }
