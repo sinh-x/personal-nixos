@@ -2784,8 +2784,8 @@
         "properPiExtensions": "properPiExtensions"
       },
       "locked": {
-        "lastModified": 1796548525,
-        "narHash": "sha256-cRSNLvT63bQb6y2llaxzf9cflan0qDB6K3keRIIfCm4=",
+        "lastModified": 1796746632,
+        "narHash": "sha256-9W0n3wJHpveifXBTjd3VkyivpZivg0SuT6OqAp5yxJg=",
         "path": "/home/sinh/git-repos/sinh-x/tools/pa-platform",
         "type": "path"
       },

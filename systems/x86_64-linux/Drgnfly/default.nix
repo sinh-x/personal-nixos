@@ -98,7 +98,7 @@ in
     };
 
     docker.enable = true;
-    ollama.enable = false;
+    ollama.enable = true;
     thermal-printer.enable = true;
 
     # network
@@ -190,6 +190,23 @@ in
       package = pkgs.pa-platform;
     };
 
+    ollama = {
+      host = "127.0.0.1";
+      port = 11434;
+      openFirewall = false;
+      modelsDir = "/persist/system/ollama/models";
+      loadModels = [ ];
+      syncModels = false;
+
+      environmentVariables = {
+        OLLAMA_NO_CLOUD = "1";
+        OLLAMA_CONTEXT_LENGTH = "8192";
+        OLLAMA_NUM_PARALLEL = "1";
+        OLLAMA_MAX_LOADED_MODELS = "1";
+        OLLAMA_DEBUG_LOG_REQUESTS = "0";
+      };
+    };
+
     # Monthly btrfs scrub to detect data corruption
     btrfs.autoScrub = {
       enable = true;
@@ -268,6 +285,7 @@ in
     devenv
     nix-tree
     yq
+    postgresql # Provides psql without enabling the PostgreSQL service
     ntfs3g
     compsize # Check btrfs compression ratios
     cargo-binstall # Install pre-built Rust binaries from GitHub (e.g., cargo binstall gurk-rs)
