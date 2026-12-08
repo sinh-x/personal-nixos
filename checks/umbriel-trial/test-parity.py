@@ -139,13 +139,13 @@ assert actions[1]["command"].endswith("/bin/umbriel-controls hibernate")
 assert noctalia["shell"]["session"]["power"]["suspend"] == actions[1]["command"]
 assert all(behavior["enabled"] is False for behavior in noctalia["idle"]["behavior"].values())
 # NX-083: keep the one default bar, preserve its start/end lanes and show the
-# four requested values as one native center group. These are rendered-TOML
+# requested readings as one native center group. These are rendered-TOML
 # assertions, not live bar or sensor observations.
 assert list(noctalia["bar"]) == ["default"]
 bar = noctalia["bar"]["default"]
 assert bar.get("position", "top") == "top"
 assert bar["start"] == ["launcher", "wallpaper", "workspaces"]
-assert bar["center"] == ["temp", "cpu", "clock"]
+assert bar["center"] == ["temp", "cpu", "ram", "disk", "clock"]
 assert bar["end"] == [
     "media",
     "tray",
@@ -161,7 +161,7 @@ assert bar["end"] == [
 ]
 assert "clock" not in bar["start"] + bar["end"], "only the center clock should show the date/time"
 widgets = noctalia["widget"]
-for name, stat in (("temp", "cpu_temp"), ("cpu", "cpu_usage")):
+for name, stat in (("temp", "cpu_temp"), ("cpu", "cpu_usage"), ("ram", "ram_pct"), ("disk", "disk_used_pct")):
     widget = widgets[name]
     assert widget["type"] == "sysmon", name
     assert widget["stat"] == stat, name
@@ -170,6 +170,7 @@ for name, stat in (("temp", "cpu_temp"), ("cpu", "cpu_usage")):
     assert widget["show_value"] is True, name
     assert widget["label_show_units"] is True, name
     assert widget["peek"] is False, name
+assert widgets["disk"]["path"] == "/"
 assert widgets["clock"]["type"] == "clock"
 clock_format = widgets["clock"]["format"]
 assert clock_format == "{:%a %b %d, %Y · %H:%M:%S}", clock_format

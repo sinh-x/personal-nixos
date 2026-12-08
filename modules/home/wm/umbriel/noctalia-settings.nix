@@ -80,9 +80,9 @@ in
       };
     };
   };
-  # NX-083: keep one top bar per active output and show the four glanceable
-  # values as one native center group. Start/end stay at the pinned defaults;
-  # the CPU readings reuse the System panel's shared monitor rather than a
+  # NX-083: keep one top bar per active output and show the requested readings
+  # as one native center group. Start/end stay at the pinned defaults; the CPU,
+  # RAM and disk readings reuse the System panel's shared monitor rather than a
   # second poller.
   bar.default = {
     start = [
@@ -93,6 +93,8 @@ in
     center = [
       "temp"
       "cpu"
+      "ram"
+      "disk"
       "clock"
     ];
     end = [
@@ -122,6 +124,25 @@ in
     cpu = {
       type = "sysmon";
       stat = "cpu_usage";
+      visualization = "none";
+      show_glyph = true;
+      show_value = true;
+      label_show_units = true;
+      peek = false;
+    };
+    ram = {
+      type = "sysmon";
+      stat = "ram_pct";
+      visualization = "none";
+      show_glyph = true;
+      show_value = true;
+      label_show_units = true;
+      peek = false;
+    };
+    disk = {
+      type = "sysmon";
+      stat = "disk_used_pct";
+      path = "/";
       visualization = "none";
       show_glyph = true;
       show_value = true;
