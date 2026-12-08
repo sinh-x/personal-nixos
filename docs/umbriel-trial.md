@@ -296,27 +296,30 @@ promotion, merge, push or worktree retirement follows from a successful build.
 ### NX-083: status-bar readings
 
 The Umbriel bar keeps one top bar per active output and the pinned start/end
-widgets. Its center lane shows CPU package temperature, aggregate CPU usage and
-one native clock as `%a %b %d, %Y · %H:%M:%S`: weekday, abbreviated month, day,
-calendar year (`%Y`, not the ISO week-based `%G`) and 24-hour time with second
-ticks. The temperature and usage widgets use text plus their native glyph and
-units, with no gauge, graph or hover reveal. No second clock is placed at the
-right. The clock remains local time and keeps its existing actions.
+widgets. Its center lane shows CPU package temperature, aggregate CPU usage, RAM
+usage percentage, disk used percentage for `/`, and one native clock as
+`%a %b %d, %Y · %H:%M:%S`: weekday, abbreviated month, day, calendar year (`%Y`,
+not the ISO week-based `%G`) and 24-hour time with second ticks. The temperature,
+CPU, RAM and disk widgets use text plus their native glyph and units, with no
+gauge, graph or hover reveal. No second clock is placed at the right. The clock
+remains local time and keeps its existing actions.
 
 The readings come from the shared Noctalia System Monitor, not a second poller or
 a hardcoded `hwmonN` path. The monitor auto-discovers the CPU sensor, samples the
-shared CPU metrics every five seconds and tints the temperature reading at 60 and
-75 °C. This polling cadence is shared with the expanded System panel, which keeps
-its history graphs. The tint is not a Waybar color-class equivalent.
+shared CPU metrics every five seconds, memory every two seconds and disk every ten
+seconds (the pinned defaults), and tints the temperature reading at 60 and 75 °C.
+This polling cadence is shared with the expanded System panel, which keeps its
+history graphs. The tint is not a Waybar color-class equivalent. RAM and disk keep
+the native sysmon warning tints.
 
-At cold startup with no readable sensor the temperature label is `--`; CPU usage
-and the clock continue. A later valid sample appears within two configured polls
-without a session restart. After a successful read, a failed later read leaves
-the last value displayed without a freshness marker; the pinned service keeps
-retrying and recovers on a valid read. That informational limitation is accepted,
-not a claim of continuous freshness or a thermal alarm.
+At cold startup with no readable sensor the temperature label is `--`; CPU, RAM,
+disk and the clock continue. A later valid sample appears within two configured
+polls without a session restart. After a successful read, a failed later read
+leaves the last value displayed without a freshness marker; the pinned service
+keeps retrying and recovers on a valid read. That informational limitation is
+accepted, not a claim of continuous freshness or a thermal alarm.
 
-UAT on the real Drgnfly laptop: at normal scale confirm all four values are
+UAT on the real Drgnfly laptop: at normal scale confirm all requested readings are
 visible in one center group and the seconds advance; compare the bar with the
 System panel at idle and under ordinary load, then close the panel and confirm the
 bar keeps updating; attach and detach an external monitor; finally log out to Niri
