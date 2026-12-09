@@ -87,6 +87,11 @@ in
 
         fish_vi_key_bindings
 
+        # Keep Alt+arrows available to Herdr; use Ctrl+arrows at the prompt.
+        bind -M default ctrl-up history-token-search-backward
+        bind -M default ctrl-down history-token-search-forward
+        bind -M insert ctrl-up history-token-search-backward
+        bind -M insert ctrl-down history-token-search-forward
       '';
       shellInitLast = ''
         source ~/.config/sinh-x-scripts/global_sessions_vars.fish

@@ -157,9 +157,13 @@ Sources: [Fish module](../modules/home/cli-apps/fish/default.nix) and [Fish inte
 | `Tab` | Insert or normal | Fish completion |
 | `Shift+Tab` | Insert or normal | fzf completion when loaded; check `bind` on the running shell |
 | `Up`, `Down` | Insert or normal | Standard Fish history search or line movement; Atuin does not take over `Up` |
+| `Ctrl+Left`, `Ctrl+Right` | Insert or normal | Move backward or forward by token; the Corne previous/next-word keys already send these chords |
+| `Ctrl+Up`, `Ctrl+Down` | Insert or normal | Search history backward or forward for a match to the token at the cursor |
 | `Ctrl+R` | Insert or normal | Fuzzy history search with **Atuin**, not fzf |
 | `Ctrl+T` | Insert or normal | fzf file/path picker; insert the selected path on the command line |
 | `Alt+C` | Insert or normal | fzf directory picker; change directory after selection |
+
+Inside Herdr, use **Ctrl+Arrow** for Fish prompt navigation or token history and **Alt+Arrow** for Herdr pane focus.
 
 For the complete active map, run these in the Fish shell you use. Plain `bind` lists the loaded bindings; `-M` narrows the view to a mode. `bind --user` lists overrides (including integration bindings), while `bind --preset` lists defaults.
 
