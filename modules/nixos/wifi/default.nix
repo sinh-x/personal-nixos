@@ -353,6 +353,12 @@ let
     "ca phe here" = {
       pskRaw = "ext:kh_here";
     };
+    "Nora Roastery Coffee" = {
+      pskRaw = "ext:kh_nora";
+    };
+    "Kcafe" = {
+      pskRaw = "ext:kh_kcafe";
+    };
     "Faro Cafe 5G" = {
       pskRaw = "ext:hcm_faro";
     };
