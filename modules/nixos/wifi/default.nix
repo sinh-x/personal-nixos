@@ -350,6 +350,9 @@ let
     "NergyLand Coffee 5G" = {
       pskRaw = "ext:kh_vg_nergy";
     };
+    "ca phe here" = {
+      pskRaw = "ext:kh_here";
+    };
     "Faro Cafe 5G" = {
       pskRaw = "ext:hcm_faro";
     };
