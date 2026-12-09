@@ -109,7 +109,8 @@ removed by the Herdr navigation change; NX-082 does not reintroduce them.
 ## Translation and IPC contracts
 
 `modules/home/wm/umbriel/bindings.nix` is the executable source-to-target
-shortcut ledger. `settings.nix` owns eight output-qualified workspace declarations,
+shortcut ledger. The [Drgnfly keyboard reference](keyboard-shortcuts.md#umbriel-desktop)
+lists the configured chords by task. `settings.nix` owns eight output-qualified workspace declarations,
 three unchanged mixed-DPI profiles and 17 rule dispositions. Sixteen rule blocks
 have candidate translations; the Drgnfly Zoom block remains unimplemented pending
 consented metadata and is not copied to direct Xwayland. Obtain consent-backed auxiliary/main/startup

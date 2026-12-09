@@ -133,6 +133,7 @@ let
       "prefix+p"
     ];
     previous_workspace = [ "alt+shift+up" ];
+    split_vertical = [ "prefix+/" ];
     switch_workspace = map (index: "prefix+${toString index}") (lib.range 1 9);
     workspace_picker = [
       "prefix+m"

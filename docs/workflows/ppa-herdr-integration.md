@@ -1,5 +1,7 @@
 # Pi / Herdr / managed PPA on Drgnfly
 
+For everyday Herdr keys, see the [Drgnfly keyboard reference](../keyboard-shortcuts.md#herdr-panes-and-tabs).
+
 ## Status: diagnostics available, managed integration not qualified
 
 This is NX-069's operational guide, **not permission to launch sessions, activate a configuration or message a pane**. Follow [repository safety](../agents/safety.md) and [development guidance](../agents/development.md). The [NX compatibility audit](../ppa-herdr-nx069-audit.md) records the observed versions, source/store identities, preservation hashes and unresolved evidence gaps.
