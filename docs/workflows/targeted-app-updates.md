@@ -22,6 +22,7 @@ Re-read the linked files before every update; source ownership can change. Names
 | Herdr | `herdr` input | A; [module](../../modules/home/cli-apps/herdr/default.nix), [overlay](../../overlays/sinh-x/default.nix). Also generates a Pi integration extension and supplies Fish completions. |
 | PA / bundled Pi | Local `pa-platform` input plus `mkPaPlatform` options | D; [overlay](../../overlays/sinh-x/default.nix), [input declaration](../../flake.nix). A refresh can change multiple bundled tools/extensions, not just Pi. |
 | Standalone `pi-coding-agent` | Root `nixpkgs` | C; [home package list](../../home/sinh/Drgnfly.nix). It is also installed alongside PA; updating it is not the same as updating PA's bundled Pi. |
+| Claude Code | `claude-code-nix` input, pinned to a release tag | A; [shared module](../../modules/home/coding/claudecode/default.nix). Changing the release tag affects Drgnfly and FireFly. |
 | Droid | Repository derivation with version and npm artifact hash | B; [package](../../packages/droid/default.nix). The wrapper disables the upstream auto-updater. |
 | Chrome, Edge, Vivaldi | Root `nixpkgs`: `google-chrome`, `microsoft-edge`, `vivaldi` | C; [browser module](../../modules/home/apps/web/browser/default.nix), [Vivaldi module](../../modules/home/apps/web/vivaldi/default.nix). |
 | Ghostty, Kitty, Warp, Fish | Root `nixpkgs`: `ghostty`, `kitty`, `warp-terminal`, `fish` | C; [Ghostty](../../modules/home/cli-apps/ghostty/default.nix), [Kitty](../../modules/home/cli-apps/kitty/default.nix), [Warp](../../modules/home/cli-apps/warp/default.nix), [Fish](../../modules/home/cli-apps/fish/default.nix) modules. Fish plugin revisions/hashes are separate source pins in its module. |
@@ -32,7 +33,7 @@ Re-read the linked files before every update; source ownership can change. Names
 | Avodah (`avo`), ZCA listener | `sinh-x-avodah`, `sinh-x-zca-js` inputs respectively | A; [personal apps module](../../modules/home/apps/sinh-x/default.nix), [social module](../../modules/home/social-app/default.nix), [overlay](../../overlays/sinh-x/default.nix). ZCA is a user service; activation can restart it. |
 | Jira / personal Google MCP tools | Local `andafin-jira-mcp` / `personal-google-mcp` inputs | D; [input declarations](../../flake.nix), [overlay](../../overlays/sinh-x/default.nix). |
 
-VS Code, Claude Code, Codex, Slack, and ZeroClaw are disabled in the current Drgnfly home configuration; do not treat their presence elsewhere in the repository as proof of use. A request for one needs a fresh installation/source trace.
+VS Code, Codex, Slack, and ZeroClaw are disabled in the current Drgnfly home configuration; do not treat their presence elsewhere in the repository as proof of use. A request for one needs a fresh installation/source trace.
 
 ## 2. Preflight and agree on one update unit
 

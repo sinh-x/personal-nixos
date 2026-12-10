@@ -91,6 +91,30 @@
         "type": "github"
       }
     },
+    "claude-code-nix": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "systems": [
+          "systems"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796414499,
+        "narHash": "sha256-FY2vTkyG1L+PPAJKcDoBJHtKRPUSk6D642BSVqLA2X0=",
+        "owner": "sadjow",
+        "repo": "claude-code-nix",
+        "rev": "1d5632bc351b8adf13b8f04ca828da77ca5a9011",
+        "type": "github"
+      },
+      "original": {
+        "owner": "sadjow",
+        "ref": "v2.1.337",
+        "repo": "claude-code-nix",
+        "type": "github"
+      }
+    },
     "crane": {
       "locked": {
         "lastModified": 1788465171,
@@ -2784,8 +2808,8 @@
         "properPiExtensions": "properPiExtensions"
       },
       "locked": {
-        "lastModified": 1796749861,
-        "narHash": "sha256-j5oKaOW0c3vsEzCrkBUkzdESReXdbAHKU/fSeceVruI=",
+        "lastModified": 1796857260,
+        "narHash": "sha256-c6Yau1IyoejPwPfYVBD4rZ9zU+h08jZaEKLradhxtMM=",
         "path": "/home/sinh/git-repos/sinh-x/tools/pa-platform",
         "type": "path"
       },
@@ -3013,6 +3037,7 @@
       "inputs": {
         "andafin-jira-mcp": "andafin-jira-mcp",
         "antigravity-nix": "antigravity-nix",
+        "claude-code-nix": "claude-code-nix",
         "disko": "disko",
         "fcitx5-lotus": "fcitx5-lotus",
         "hardware": "hardware",
