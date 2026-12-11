@@ -9,6 +9,15 @@ let
   cfg = config.modules.wm.umbriel;
   umbriel = config.programs.umbriel.package;
 
+  # NX-084: the pinned input plus the guarded redundant-declaration retirement
+  # patch. The Home Manager module consumes this exact derivation through
+  # osConfig, so the CLI, the compositor service and the session share one build.
+  patchedUmbriel =
+    inputs.umbriel.packages.${pkgs.stdenv.hostPlatform.system}.default.overrideAttrs
+      (old: {
+        patches = (old.patches or [ ]) ++ [ ./patches/nx-084-retire-redundant-declaration.patch ];
+      });
+
   # Use documented launcher APIs; do not depend on private upstream unit text.
   # The boundary refuses a live session before stopping stale portals/imports.
   mkSession =
@@ -83,7 +92,10 @@ in
       }
     ];
 
-    programs.umbriel.enable = true;
+    programs.umbriel = {
+      enable = true;
+      package = patchedUmbriel;
+    };
 
     modules.wm.niri = {
       globalSessionIdentity = false;

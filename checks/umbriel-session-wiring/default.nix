@@ -45,6 +45,10 @@ let
   watcher = home.systemd.user.services.screenshot-watcher;
   niri = trial.modules.wm.niri;
   greeter = trial.services.greetd.settings;
+  # NX-084: one locally patched build of the pinned input for every consumer.
+  retirePatch = ../../modules/nixos/wm/umbriel/patches/nx-084-retire-redundant-declaration.patch;
+  stockUmbriel = inputs.umbriel.packages.${pkgs.stdenv.hostPlatform.system}.default;
+  umbrielPackage = trial.programs.umbriel.package;
   otherHosts = map (name: inputs.self.nixosConfigurations.${name}.config) [
     "Elderwood"
     "FireFly"
@@ -67,6 +71,15 @@ assert
   ];
 assert lib.all (host: !host.modules.wm.umbriel.enable) otherHosts;
 assert trial.programs.umbriel.enable;
+assert umbrielPackage.patches == (stockUmbriel.patches or [ ]) ++ [ retirePatch ];
+assert umbrielPackage.src == stockUmbriel.src;
+assert umbrielPackage.outPath != stockUmbriel.outPath;
+assert home.programs.umbriel.package.outPath == umbrielPackage.outPath;
+assert primary.programs.umbriel.package.outPath == umbrielPackage.outPath;
+assert actual.programs.umbriel.package.outPath == umbrielPackage.outPath;
+assert lib.elem umbrielPackage trial.environment.systemPackages;
+assert lib.elem umbrielPackage trial.systemd.packages;
+assert lib.elem umbrielPackage home.home.packages;
 assert trial.programs.niri.enable;
 assert trial.systemd.user.targets.niri-session.bindsTo == [ "niri.service" ];
 assert !trial.systemd.user.targets.niri-session.unitConfig.DefaultDependencies;
@@ -188,6 +201,11 @@ pkgs.runCommand "umbriel-session-wiring" { nativeBuildInputs = [ pkgs.python3 ];
   # Check the rendered login entry, without starting the greeter or compositor.
   grep -Fx 'Name=Umbriel' ${primary.modules.wm.niri.greetd.sessionPackage}/share/wayland-sessions/umbriel.desktop
   grep -Fx 'Name=Niri' ${builtins.head primary.modules.wm.niri.greetd.extraSessionPackages}/share/wayland-sessions/niri.desktop
+  # The Umbriel login launches the same patched build (NX-084), and the Niri
+  # fallback launcher does not reference Umbriel at all.
+  grep -RqF '${umbrielPackage}/bin/start-umbriel' ${primary.modules.wm.niri.greetd.sessionPackage}/bin/
+  ! grep -RqF '${stockUmbriel}' ${primary.modules.wm.niri.greetd.sessionPackage}/bin/
+  ! grep -RqF 'umbriel' ${builtins.head primary.modules.wm.niri.greetd.extraSessionPackages}/bin/
   # Production-boundary fixtures inject every process call. No real compositor,
   # portal, environment import, lock screen or power action is executed.
   python3 -B ${./test-session.py} ${../../modules/nixos/wm/umbriel/session.py}
