@@ -37,12 +37,12 @@ in
       lmtMail # gmail-download, lmt-mail
       moneydance
       lgtm
-      treehouse
       andafin-jira-mcp
       bitbucket-cli-avivsinai # bkt - Bitbucket Cloud and Data Center CLI
       neon-cli # Official Neon CLI, pinned independently of the WebDAV library
       personal-google-mcp
       pi-coding-agent
+      claude-desktop
     ];
 
     sessionVariables = {
@@ -73,6 +73,8 @@ in
   xdg.mimeApps = {
     enable = true;
     defaultApplications = {
+      "x-scheme-handler/claude" = "com.anthropic.Claude.desktop";
+
       # Browser - Zen Twilight
       "x-scheme-handler/http" = "zen-twilight.desktop";
       "x-scheme-handler/https" = "zen-twilight.desktop";
