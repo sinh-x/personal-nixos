@@ -45,6 +45,9 @@ class Fake:
     def query(self, command):
         if command == "focused-window":
             return next(copy.deepcopy(entry) for entry in self.window_data if entry["id"] == self.focus_id)
+        if command not in ("outputs", "workspaces", "windows"):
+            # The stock compositor answers unknown commands with {"err": ...}.
+            raise adapter.InvalidState("compositor rejected request or returned invalid JSON")
         return copy.deepcopy({"outputs": self.output_data, "workspaces": self.workspace_data, "windows": self.window_data}[command])
 
     def action(self, action, **fields):
@@ -71,6 +74,65 @@ class Fake:
 
     def place(self, moves=None):
         (moves or adapter.WorkspaceMoves()).reconcile(self, adapter.placement_projection(self.output_data), "eDP-1")
+
+
+GUARD = {"active": False, "previous": False, "transferred": False, "displaced": False, "declaration": True,
+         "launch_reserved": False, "layout_override": False, "window_count": 0, "view_count": 0}
+
+
+class NativeFake(Fake):
+    """The NX-084 patched contract: guarded inventory plus a generation-checked retirement."""
+
+    def __init__(self, connectors=("eDP-1", "DP-2")):
+        super().__init__(connectors)
+        for entry in self.workspace_data:
+            entry.update(GUARD, active=entry["focused"])
+        self.generation = 7
+        self.retired = []
+        self.before_retire = lambda: None
+        self.after_retire = lambda: None
+        self.guarded_calls = []
+
+    def query(self, command):
+        if command == "workspace-inventory":
+            return {"generation": self.generation, "workspaces": copy.deepcopy(self.workspace_data)}
+        return super().query(command)
+
+    def action(self, action, **fields):
+        super().action(action, **fields)
+        self.generation += 1
+
+    def guarded(self, command, args):
+        self.guarded_calls.append((command, list(args)))
+        assert command == "workspace-retire-redundant"
+        self.before_retire()
+        name, survivor_id, survivor_output, redundant_id, redundant_output, generation = args
+        if generation != str(self.generation):
+            return "refused", "stale inventory generation"
+        retiring = next((entry for entry in self.workspace_data if entry["id"] == redundant_id), None)
+        kept = next((entry for entry in self.workspace_data if entry["id"] == survivor_id), None)
+        if (retiring is None or kept is None or retiring["output"] != redundant_output
+                or kept["output"] != survivor_output or retiring["view_count"] or retiring["active"]):
+            return "refused", "workspace identity not found"
+        retiring.update(named=False, name="9", transferred=False)
+        self.retired.append(redundant_id)
+        self.generation += 1
+        self.after_retire()
+        return "ok", {"retired_id": redundant_id, "survivor_id": survivor_id, "survivor_output": survivor_output,
+                      "generation": self.generation}
+
+    def named_copies(self, name):
+        return [entry for entry in self.workspace_data if entry["named"] and entry["name"] == name]
+
+
+def collision(fake, name="ext-term", survivor_output="DP-2", **redundant):
+    """Observed class: populated transferred owner on the external, inert laptop declaration of the same name."""
+    survivor = next(entry for entry in fake.workspace_data if entry["name"] == name)
+    survivor.update(output=survivor_output, transferred=True, declaration=False, window_count=2, view_count=2)
+    extra = dict(survivor, id=f"ws:{name}:declared", output="eDP-1", index=9, focused=False, **GUARD)
+    extra.update(redundant)
+    fake.workspace_data.append(extra)
+    return survivor, extra
 
 
 class Clock:
@@ -627,6 +689,250 @@ class IPCFixtures(unittest.TestCase):
         for entry in fake.output_data:
             entry["focused"] = not entry["focused"]
         self.assertEqual(before, adapter.topology(fake))
+
+
+class RecoveryFixtures(unittest.TestCase):
+    def test_redundant_declaration_retired_then_normal_placement_keeps_survivor(self):
+        fake = NativeFake()
+        survivor, extra = collision(fake)
+        kept = copy.deepcopy(survivor)
+        log = mock.Mock()
+        moves = adapter.WorkspaceMoves(log)
+        fake.place(moves)
+        self.assertEqual(fake.guarded_calls, [("workspace-retire-redundant",
+                                               ["ext-term", "ws:ext-term", "DP-2", extra["id"], "eDP-1", "7"])])
+        self.assertEqual(fake.retired, [extra["id"]])
+        self.assertEqual(survivor, kept)  # identity, output and window state untouched
+        moved = [fields["workspace"] for action, fields in fake.actions if action == "workspace-move-to-output"]
+        self.assertEqual(moved, ["ext-browser", "ext-code"])
+        for name in adapter.NAMES:
+            copies = fake.named_copies(name)
+            self.assertEqual(len(copies), 1, name)
+            self.assertEqual(copies[0]["output"], "DP-2" if name.startswith("ext-") else "eDP-1")
+        log.assert_called_once_with("retired redundant declaration: ext-term")
+        # Re-running on the recovered, placed state is a no-op.
+        fake.actions.clear()
+        fake.place(moves)
+        self.assertEqual(fake.actions, [])
+        self.assertEqual(len(fake.guarded_calls), 1)
+
+    def test_stock_compositor_blocks_like_before_without_any_write(self):
+        fake = Fake()
+        collision(fake)
+        with self.assertRaisesRegex(adapter.InvalidState, "native recovery unavailable"):
+            fake.place()
+        self.assertEqual(fake.actions, [])
+
+    def test_unproven_or_ambiguous_states_never_reach_the_compositor(self):
+        def second_group(fake):
+            collision(fake)
+            collision(fake, "ext-code")
+
+        def third_copy(fake):
+            collision(fake)
+            fake.workspace_data.append(dict(fake.workspace_data[-1], id="ws:third"))
+
+        def missing(fake):
+            collision(fake)
+            fake.workspace_data[:] = [entry for entry in fake.workspace_data if entry["name"] != "chat"]
+
+        def lookalike(fake):
+            collision(fake, declaration=False)
+
+        cases = {
+            "both populated": lambda fake: collision(fake, view_count=1, window_count=1),
+            "hidden view with zero windows": lambda fake: collision(fake, view_count=1),
+            "active duplicate": lambda fake: collision(fake, active=True),
+            "previous duplicate": lambda fake: collision(fake, previous=True),
+            "layout override": lambda fake: collision(fake, layout_override=True),
+            "launch reservation": lambda fake: collision(fake, launch_reserved=True),
+            "displaced duplicate": lambda fake: collision(fake, displaced=True),
+            "transferred duplicate": lambda fake: collision(fake, transferred=True),
+            "untracked lookalike": lookalike,
+            "survivor not transferred": lambda fake: (collision(fake)[0].update(transferred=False)),
+            "survivor empty": lambda fake: (collision(fake)[0].update(view_count=0, window_count=0)),
+            "survivor displaced": lambda fake: (collision(fake)[0].update(displaced=True)),
+            "survivor off target": lambda fake: collision(fake, survivor_output="eDP-1"),
+            "managed non-ext name": lambda fake: collision(fake, "main-term", survivor_output="DP-2"),
+            "second duplicate group": second_group,
+            "third copy": third_copy,
+            "missing name": missing,
+        }
+        for label, build in cases.items():
+            with self.subTest(case=label):
+                fake = NativeFake()
+                build(fake)
+                before = copy.deepcopy(fake.workspace_data)
+                with self.assertRaises(adapter.InvalidState):
+                    fake.place()
+                self.assertEqual(fake.guarded_calls, [])
+                self.assertEqual(fake.actions, [])
+                self.assertEqual(fake.workspace_data, before)
+
+    def test_laptop_only_or_laptop_disabled_has_no_external_owner(self):
+        for connectors in (("eDP-1",), ("DP-2",)):
+            with self.subTest(connectors=connectors):
+                fake = NativeFake(connectors)
+                for entry in fake.workspace_data:
+                    entry["output"] = connectors[0]
+                collision(fake, survivor_output=connectors[0])
+                fake.workspace_data[-1]["output"] = connectors[0]
+                with self.assertRaises(adapter.InvalidState):
+                    fake.place()
+                self.assertEqual(fake.guarded_calls, [])
+                self.assertEqual(fake.actions, [])
+
+    def test_native_refusal_is_never_replayed_until_state_changes(self):
+        fake = NativeFake()
+        collision(fake)
+        fake.before_retire = lambda: setattr(fake, "generation", fake.generation + 1)  # raced after our read
+        moves = adapter.WorkspaceMoves()
+        with self.assertRaisesRegex(adapter.InvalidState, r"refused \(stale inventory generation\): ext-term"):
+            fake.place(moves)
+        fake.before_retire = lambda: None
+        fake.generation -= 1  # same native state as the refused request
+        with self.assertRaisesRegex(adapter.InvalidState, "refusing unchanged replay: ext-term"):
+            fake.place(moves)
+        self.assertEqual(len(fake.guarded_calls), 1)
+        fake.generation += 1  # a fresh qualifying state may proceed once
+        fake.place(moves)
+        self.assertEqual(len(fake.guarded_calls), 2)
+        self.assertEqual(len(fake.retired), 1)
+
+    def test_lost_reply_before_effect_is_not_replayed(self):
+        fake = NativeFake()
+        collision(fake)
+        moves = adapter.WorkspaceMoves()
+        fake.before_retire = mock.Mock(side_effect=TimeoutError)
+        with self.assertRaises(TimeoutError):
+            fake.place(moves)
+        with self.assertRaisesRegex(adapter.InvalidState, "refusing unchanged replay: ext-term"):
+            fake.place(moves)
+        self.assertEqual(len(fake.guarded_calls), 1)
+        self.assertEqual(fake.retired, [])
+        self.assertEqual(fake.actions, [])
+
+    def test_lost_reply_after_effect_rereads_and_places_without_second_retirement(self):
+        fake = NativeFake()
+        survivor, _ = collision(fake)
+        kept = copy.deepcopy(survivor)
+        moves = adapter.WorkspaceMoves()
+        fake.after_retire = mock.Mock(side_effect=TimeoutError)
+        with self.assertRaises(TimeoutError):
+            fake.place(moves)
+        self.assertEqual(fake.actions, [])
+        fake.after_retire = lambda: None
+        fake.place(moves)
+        self.assertEqual(len(fake.guarded_calls), 1)
+        self.assertEqual(survivor, kept)
+        self.assertEqual([fields["workspace"] for action, fields in fake.actions if action == "workspace-move-to-output"],
+                         ["ext-browser", "ext-code"])
+
+    def test_unconfirmed_reply_or_failed_readback_blocks_placement(self):
+        def wrong_reply(fake):
+            original = fake.guarded
+            fake.guarded = lambda command, args: ("ok", dict(original(command, args)[1], survivor_id="other"))
+
+        def survivor_changed(fake):
+            fake.after_retire = lambda: fake.named_copies("ext-term")[0].update(view_count=1)
+
+        def still_duplicated(fake):
+            fake.after_retire = lambda: fake.workspace_data.append(dict(fake.workspace_data[-1], id="again",
+                                                                        named=True, name="ext-term"))
+
+        for transform, message in ((wrong_reply, "unconfirmed recovery reply: ext-term"),
+                                   (survivor_changed, "recovery readback failed: ext-term"),
+                                   (still_duplicated, "recovery readback failed: ext-term")):
+            with self.subTest(case=transform.__name__):
+                fake = NativeFake()
+                collision(fake)
+                transform(fake)
+                with self.assertRaisesRegex(adapter.InvalidState, message):
+                    fake.place()
+                self.assertEqual(fake.actions, [])
+
+    def test_untrusted_native_reason_is_not_journaled_verbatim(self):
+        fake = NativeFake()
+        collision(fake)
+        fake.guarded = lambda command, args: ("refused", "Title: secret\nwindow")
+        with self.assertRaisesRegex(adapter.InvalidState, r"refused \(unrecognized reason\): ext-term"):
+            fake.place()
+
+    def test_recovery_does_not_change_user_focus(self):
+        fake = NativeFake()
+        collision(fake)
+        chat = next(entry for entry in fake.workspace_data if entry["name"] == "chat")
+        fake.focus(chat)
+        fake.place()
+        self.assertTrue(chat["focused"])
+        self.assertEqual(fake.retired, [fake.workspace_data[-1]["id"]])
+
+    def test_watcher_reports_once_per_blocked_episode_then_recovers(self):
+        clock, log = Clock(), mock.Mock()
+        fake = NativeFake()
+        collision(fake)
+        fake.before_retire = mock.Mock(side_effect=TimeoutError)
+        watcher = adapter.WorkspaceWatcher(fake, "eDP-1", clock, log)
+        with mock.patch.object(adapter, "routing_lock", side_effect=lambda **_: contextlib.nullcontext()):
+            watcher.observe("outputs", fake.query("outputs"))
+            clock.sleep(0.5)
+            watcher.tick()
+            for _ in range(3):
+                clock.sleep(adapter.RETRY_SECONDS)
+                watcher.tick()
+            self.assertEqual(len(fake.guarded_calls), 1)
+            log.assert_called_once_with("placement waiting: placement IPC unavailable or malformed")
+            fake.before_retire = lambda: None
+            fake.generation += 1  # the compositor reports a changed workspace state
+            clock.sleep(adapter.RETRY_SECONDS)
+            watcher.tick()
+        self.assertFalse(watcher.blocked)
+        self.assertEqual([call.args[0] for call in log.call_args_list[1:]],
+                         ["retired redundant declaration: ext-term", "verified placement of all eight named workspaces"])
+
+    def test_guarded_transport_accepts_only_ok_or_typed_refusal(self):
+        replies = {
+            b'{"ok":{"retired_id":"a"}}\n': ("ok", {"retired_id": "a"}),
+            b'{"err":"refused: stale inventory generation","generation":4}\n': ("refused", "stale inventory generation"),
+        }
+        bad = (b'{"err":"unknown command"}\n', b'{"err":"retirement applied but readback failed","generation":5}\n',
+               b'{"err":"refused: x","generation":"5"}\n', b'{"ok":1,"generation":2}\n', b'[]\n')
+        for payload in (*replies, *bad):
+            with self.subTest(payload=payload):
+                connection = mock.MagicMock()
+                connection.__enter__.return_value = connection
+                connection.makefile.return_value = io.BytesIO(payload)
+                with mock.patch.dict(adapter.os.environ, {"UMBRIEL_SOCKET": "/fixture/socket"}, clear=True):
+                    ipc = adapter.IPC()
+                with mock.patch.object(adapter.socket, "socket", return_value=connection):
+                    args = ["ext-term", "a", "DP-2", "b", "eDP-1", "4"]
+                    if payload in replies:
+                        self.assertEqual(ipc.guarded("workspace-retire-redundant", args), replies[payload])
+                    else:
+                        with self.assertRaises(adapter.InvalidState):
+                            ipc.guarded("workspace-retire-redundant", args)
+                self.assertEqual(json.loads(connection.sendall.call_args.args[0]),
+                                 {"cmd": "workspace-retire-redundant", "args": args})
+
+    def test_malformed_inventory_is_unavailable_not_guessed(self):
+        for transform in (lambda inv: inv.pop("generation"), lambda inv: inv.update(generation=-1),
+                          lambda inv: inv["workspaces"][0].pop("declaration"),
+                          lambda inv: inv["workspaces"][0].update(view_count="0"),
+                          lambda inv: inv["workspaces"][0].update(transferred=1)):
+            with self.subTest():
+                fake = NativeFake()
+                collision(fake)
+                original = fake.query
+
+                def query(command, original=original, transform=transform):
+                    value = original(command)
+                    if command == "workspace-inventory":
+                        transform(value)
+                    return value
+                fake.query = query
+                with self.assertRaisesRegex(adapter.InvalidState, "native recovery unavailable"):
+                    fake.place()
+                self.assertEqual(fake.guarded_calls, [])
 
 
 if __name__ == "__main__":

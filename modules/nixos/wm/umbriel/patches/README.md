@@ -39,3 +39,20 @@ bash tests/harness/check.sh ./build-debug/umbriel workspace/retire_redundant
 
 The stock `output/` checks spawn `foot`. Provide it, for example with `nix shell nixpkgs#foot`,
 when running regression suites.
+
+### Consumers (P2)
+
+`modules/nixos/wm/umbriel/default.nix` builds the patched package once from the pinned
+input. Home Manager takes the same derivation from `osConfig`, so the CLI, the
+`umbriel.service` unit and the Umbriel login all run one build. The Niri session is
+unchanged.
+
+The placement watcher (`modules/home/wm/umbriel/ipc.py`, `DeclarationRecovery`) calls
+`workspace-retire-redundant` only when a managed name is duplicated. It must first
+pre-qualify the same class as the native guard: exactly one duplicate group with two
+copies, an `ext-*` name, a populated and transferred survivor on the ranked external, and
+an inert declaration on the enabled laptop. It sends at most one request per
+`(outputs, generation)` state. It never replays a refused or unconfirmed request unchanged.
+Normal moves run only after a readback shows unique names and an unchanged survivor. On a
+stock compositor the inventory command is missing, so placement stays blocked as before.
+Injected fixtures: `RecoveryFixtures` in `checks/umbriel-session-wiring/test-ipc.py`.
