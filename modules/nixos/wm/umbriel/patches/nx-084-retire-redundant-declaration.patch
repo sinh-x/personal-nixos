@@ -1,0 +1,1022 @@
+diff --git a/docs/user/ipc.md b/docs/user/ipc.md
+index 86b641d9a0161946b945575f305d92b82ac4dcad..9234b880791cad470a9ecae1431abc321c688d65 100644
+--- a/docs/user/ipc.md
++++ b/docs/user/ipc.md
+@@ -304,3 +304,16 @@ Disconnect, malformed or oversized input, or 250 ms without a snapshot closes th
+ | `{"cmd":"output-destroy","args":["<name>"]}`                                                        | `umbriel output-destroy <name>`       |
+ 
+ `output-create` replies with the new output's name. Its optional mode is in the `WIDTHxHEIGHT[@HZ]` form. Both commands reply with an error for a name that is invalid, already taken, or unknown, and `output-destroy` refuses outputs backed by a real display. See [Virtual outputs](outputs.md#virtual-outputs).
++
++## Redundant declaration recovery (local patch)
++
++This section documents a downstream patch (personal-nixos NX-084); it is not part of upstream Umbriel.
++
++| Request                                                                                                       | CLI                                                                          |
++| ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
++| `{"cmd":"workspace-inventory"}`                                                                               | `umbriel workspace-inventory --json`                                         |
++| `{"cmd":"workspace-retire-redundant","args":["<name>","<survivor-id>","<survivor-output>","<redundant-id>","<redundant-output>","<generation>"]}` | `umbriel workspace-retire-redundant <name> <survivor-id> <survivor-output> <redundant-id> <redundant-output> <generation>` |
++
++`workspace-inventory` returns `{"generation": N, "workspaces": [...]}` in one event-loop turn. Each entry adds guard state to the `workspaces` fields: `view_count` (every window, mapped or not), `transferred`, `displaced`, `declaration` (the object was materialized from its output's own named declaration), `launch_reserved` and `layout_override`. The generation advances with every workspaces event and with output arrival or removal.
++
++`workspace-retire-redundant` retires one duplicate of a named workspace only when every check holds in the same turn: the generation is current; the name has exactly two copies and no other name is duplicated; every declared name is present; the survivor is the named, transferred owner on its stated output, which does not declare the name; and the redundant copy is on a different stated dynamic output, materialized from that output's declaration, not transferred or displaced, not active or previous, and holds no window, focus, launch reservation, layout override, pending presentation state, displaced-window home or scratchpad return location. The redundant object is demoted to an anonymous position, exactly as duplicate reconciliation does, the name is recorded as transferred away from its declaring output (the state an ordinary transfer leaves), and dynamic reconciliation prunes it. The survivor is not touched. Any failed check replies `refused: <reason>` with the current generation and changes nothing. A refused or lost reply is never safe to replay unchanged: read the inventory again.
+diff --git a/src/server/ipc_commands.cpp b/src/server/ipc_commands.cpp
+index 49fc6552ce61a1e864d27cd028a2763670c95af0..3049173d2a819b1d44fb611dc5ec7bd5919075d0 100644
+--- a/src/server/ipc_commands.cpp
++++ b/src/server/ipc_commands.cpp
+@@ -3,6 +3,7 @@
+ #include "config/change.h"
+ #include "config/config.h"
+ #include "config/overrides.h"
++#include "config/resolve.h"
+ #include "config/store.h"
+ #include "input/cursor.h"
+ #include "input/global_shortcuts_controller.h"
+@@ -1021,6 +1022,190 @@ namespace umbriel {
+     return nlohmann::json{{"ok", workspaces}};
+   }
+ 
++  namespace {
++    struct StoredWorkspace {
++      Workspace* workspace = nullptr;
++      Output* output = nullptr;
++    };
++
++    std::vector<StoredWorkspace> allStoredWorkspaces(Server& server) {
++      std::vector<StoredWorkspace> all;
++      for (const auto& output : server.outputs()) {
++        WorkspaceGroup* group = output->workspaceGroup();
++        if (group == nullptr) {
++          continue;
++        }
++        for (Workspace* workspace : group->storedWorkspaces()) {
++          all.push_back({workspace, output.get()});
++        }
++      }
++      return all;
++    }
++
++    std::string outputConnector(const Output* output) {
++      return output != nullptr && output->wlr() != nullptr && output->wlr()->name != nullptr ? output->wlr()->name : "";
++    }
++  } // namespace
++
++  nlohmann::json IpcCommands::workspaceInventory(Server& server, IpcArgs /*args*/) {
++    nlohmann::json workspaces = nlohmann::json::array();
++    for (const auto& [workspace, output] : allStoredWorkspaces(server)) {
++      const WorkspaceGroup* group = workspace->group();
++      const auto& views = workspace->allViews();
++      workspaces.push_back({
++          {"id", workspace->id()},
++          {"name", workspace->name()},
++          {"named", workspace->named()},
++          {"index", workspace->index() + 1},
++          {"output", outputConnector(output)},
++          {"active", workspace->active()},
++          {"previous", group != nullptr && workspace == group->previous()},
++          {"window_count",
++           std::ranges::count_if(views, [](const View* view) { return view->mapped() && !view->pinned(); })},
++          {"view_count", views.size()},
++          {"transferred", workspace->transferred()},
++          {"displaced", workspace->displacedWorkspace() != nullptr},
++          {"declaration", workspace->declarationMaterialized()},
++          {"launch_reserved", workspace->launchReserved()},
++          {"layout_override", workspace->layoutModeOverride().has_value()},
++      });
++    }
++    return nlohmann::json{
++        {"ok", {{"generation", server.workspaceInventoryGeneration()}, {"workspaces", std::move(workspaces)}}}
++    };
++  }
++
++  nlohmann::json IpcCommands::workspaceRetireRedundant(Server& server, IpcArgs args) {
++    const auto refuse = [&server](std::string_view reason) {
++      return nlohmann::json{{"err", std::format("refused: {}", reason)},
++                            {"generation", server.workspaceInventoryGeneration()}};
++    };
++    if (args.size() != 6) {
++      return nlohmann::json{
++          {"err",
++           "usage: workspace-retire-redundant <name> <survivor-id> <survivor-output> <redundant-id> "
++           "<redundant-output> <generation>"}
++      };
++    }
++    const std::string& name = args[0];
++    const std::string& survivorId = args[1];
++    const std::string& survivorOutput = args[2];
++    const std::string& redundantId = args[3];
++    const std::string& redundantOutput = args[4];
++    uint64_t expected = 0;
++    {
++      const std::string& text = args[5];
++      if (text.empty() || !std::ranges::all_of(text, [](unsigned char c) { return std::isdigit(c) != 0; })) {
++        return nlohmann::json{{"err", "generation must be a non-negative integer"}};
++      }
++      try {
++        expected = std::stoull(text);
++      } catch (const std::exception&) {
++        return nlohmann::json{{"err", "generation out of range"}};
++      }
++    }
++    if (name.empty() || survivorId == redundantId) {
++      return refuse("invalid identity");
++    }
++    if (expected != server.workspaceInventoryGeneration()) {
++      return refuse("stale inventory generation");
++    }
++
++    const std::vector<StoredWorkspace> all = allStoredWorkspaces(server);
++    // Every named workspace must be unique except the one requested pair.
++    std::map<std::string, size_t> counts;
++    for (const auto& entry : all) {
++      if (entry.workspace->named()) {
++        ++counts[entry.workspace->name()];
++      }
++    }
++    if (counts[name] != 2) {
++      return refuse("name does not have exactly two copies");
++    }
++    for (const auto& [other, count] : counts) {
++      if (other != name && count > 1) {
++        return refuse("another duplicate name exists");
++      }
++    }
++    // Every declared name must be present.
++    for (const auto& output : server.outputs()) {
++      if (output->workspaceGroup() == nullptr) {
++        continue;
++      }
++      const ResolvedWorkspaceSet resolved = resolveWorkspacesForOutput(config(), output->identity());
++      for (const ResolvedWorkspace& declared : resolved.workspaces) {
++        if (declared.named && !counts.contains(declared.name)) {
++          return refuse("a declared name is missing");
++        }
++      }
++    }
++
++    const auto find = [&all](const std::string& id) -> const StoredWorkspace* {
++      const auto match = std::ranges::find_if(all, [&id](const auto& entry) { return entry.workspace->id() == id; });
++      return match != all.end() ? &*match : nullptr;
++    };
++    const StoredWorkspace* survivor = find(survivorId);
++    const StoredWorkspace* redundant = find(redundantId);
++    if (survivor == nullptr || redundant == nullptr) {
++      return refuse("workspace identity not found");
++    }
++    if (outputConnector(survivor->output) != survivorOutput || outputConnector(redundant->output) != redundantOutput
++        || survivor->output == redundant->output) {
++      return refuse("output binding changed");
++    }
++    Workspace& kept = *survivor->workspace;
++    if (!kept.named() || kept.name() != name || kept.displacedWorkspace() || kept.scratchpad()) {
++      return refuse("survivor is not the named owner");
++    }
++    // Lineage: the survivor reached its output through an actual transfer or verified transfer restore, and its
++    // output does not declare the name itself.
++    if (!kept.transferred() || kept.group() == nullptr || kept.group()->declaresName(name)) {
++      return refuse("survivor is not a verified transferred owner");
++    }
++    if (const std::vector<Workspace*> keptInventory = kept.group()->storedWorkspaces();
++        std::ranges::find(keptInventory, &kept) == keptInventory.end()) {
++      return refuse("survivor is not in its output's inventory");
++    }
++    Workspace& retiring = *redundant->workspace;
++    if (retiring.name() != name || retiring.group() == nullptr) {
++      return refuse("redundant workspace identity changed");
++    }
++    const std::string keptId = kept.id();
++    const size_t keptViews = kept.allViews().size();
++    WorkspaceGroup* keptGroup = kept.group();
++    std::string reason;
++    if (!retiring.group()->retireRedundantDeclaration(retiring, &reason)) {
++      return refuse(reason);
++    }
++
++    // Read back: the survivor object is unchanged and the name is now unique.
++    size_t copies = 0;
++    for (const auto& entry : allStoredWorkspaces(server)) {
++      if (entry.workspace->named() && entry.workspace->name() == name) {
++        ++copies;
++      }
++    }
++    const StoredWorkspace* after = nullptr;
++    const std::vector<StoredWorkspace> now = allStoredWorkspaces(server);
++    for (const auto& entry : now) {
++      if (entry.workspace->id() == keptId) {
++        after = &entry;
++      }
++    }
++    if (copies != 1 || after == nullptr || after->workspace->group() != keptGroup
++        || after->workspace->allViews().size() != keptViews) {
++      return nlohmann::json{{"err", "retirement applied but readback failed"},
++                            {"generation", server.workspaceInventoryGeneration()}};
++    }
++    return nlohmann::json{
++        {"ok",
++         {{"retired_id", redundantId},
++          {"survivor_id", keptId},
++          {"survivor_output", survivorOutput},
++          {"generation", server.workspaceInventoryGeneration()}}}
++    };
++  }
++
+   nlohmann::json IpcCommands::submap(Server& server, IpcArgs /*args*/) {
+     nlohmann::json active = nullptr;
+     if (server.inSubmap()) {
+@@ -1694,6 +1879,12 @@ namespace umbriel {
+        &IpcCommands::focusedWindow, &printWindowRow},
+       {"workspaces", "", "list workspaces and their layouts", IpcCommandGroup::Inspect, false, &IpcCommands::workspaces,
+        &printWorkspaces},
++      {"workspace-inventory", "", "list workspaces with the inventory generation and guard state",
++       IpcCommandGroup::Inspect, false, &IpcCommands::workspaceInventory, nullptr},
++      {"workspace-retire-redundant",
++       "<name> <survivor-id> <survivor-output> <redundant-id> <redundant-output> <generation>",
++       "retire one proven-inert duplicate declaration of a transferred workspace name", IpcCommandGroup::Control,
++       true, &IpcCommands::workspaceRetireRedundant, nullptr},
+       {"submap", "", "show the active keybind submap", IpcCommandGroup::Inspect, false, &IpcCommands::submap,
+        &printSubmap},
+       {"layers", "", "list layer-shell surfaces", IpcCommandGroup::Inspect, false, &IpcCommands::layers, &printLayers},
+diff --git a/src/server/ipc_commands.h b/src/server/ipc_commands.h
+index 53b0e3cca12a950f7cc4db5030adba0006f264e0..c1705fd2047fda46546a5641627680aa5599841d 100644
+--- a/src/server/ipc_commands.h
++++ b/src/server/ipc_commands.h
+@@ -33,6 +33,10 @@ namespace umbriel {
+     static nlohmann::json windows(Server& server, IpcArgs args);
+     static nlohmann::json focusedWindow(Server& server, IpcArgs args);
+     static nlohmann::json workspaces(Server& server, IpcArgs args);
++    // NX-084 local patch: the workspace list with its inventory generation and guard fields, read in one turn.
++    static nlohmann::json workspaceInventory(Server& server, IpcArgs args);
++    // NX-084 local patch: retire one exactly identified redundant declaration of a managed name.
++    static nlohmann::json workspaceRetireRedundant(Server& server, IpcArgs args);
+     static nlohmann::json submap(Server& server, IpcArgs args);
+     static nlohmann::json layers(Server& server, IpcArgs args);
+     static nlohmann::json outputs(Server& server, IpcArgs args);
+diff --git a/src/server/server.h b/src/server/server.h
+index aab264fb2a23ec9bd4178cf0eba81f1544e389f9..2d8540dbfe2b391749841ac4edde89d4bc63b576 100644
+--- a/src/server/server.h
++++ b/src/server/server.h
+@@ -414,6 +414,9 @@ namespace umbriel {
+     // Same pacing for the workspace list: layout mode, activation, names and membership all land in one payload,
+     // so a switch that renames, reindexes and reactivates emits once.
+     void scheduleIpcWorkspacesEvent();
++    // NX-084 local patch: advances on every workspace inventory, membership or focus change that schedules a
++    // workspaces event, and on output arrival or removal. A guarded IPC request carries the value it observed.
++    uint64_t workspaceInventoryGeneration() const { return m_workspaceInventoryGeneration; }
+     // Same pacing for the layer-shell surface list.
+     void scheduleIpcLayersEvent();
+     // Same pacing for the output list.
+@@ -971,6 +974,7 @@ namespace umbriel {
+     SystemdControlEnvironment m_systemdControlEnvironment;
+     ApplicationScopeEnvironmentArguments m_applicationScopeEnvironmentArguments;
+     uint64_t m_nextApplicationScopeId = 1;
++    uint64_t m_workspaceInventoryGeneration = 1;
+ 
+     std::unique_ptr<Xwayland> m_xwayland;
+     std::unique_ptr<EisInput> m_eisInput;
+diff --git a/src/server/server_events.cpp b/src/server/server_events.cpp
+index 663f5fbced35c396fbe99b8f9ece610b536cc20c..5fd91b56ef67db5ee14f61be15e0d8dee4e33c48 100644
+--- a/src/server/server_events.cpp
++++ b/src/server/server_events.cpp
+@@ -2322,6 +2322,7 @@ namespace umbriel {
+   }
+ 
+   void Server::scheduleIpcWorkspacesEvent() {
++    ++m_workspaceInventoryGeneration;
+     // Outputs report their active workspace and focus, which move with the workspace list.
+     scheduleIpcOutputsEvent();
+     if (m_ipc != nullptr) {
+diff --git a/src/workspace/scratchpad.cpp b/src/workspace/scratchpad.cpp
+index 2211cd5e2cf9847a0c21e8c5c813d73dadcb928f..d8deb04db83963cb096211e0fb4706b8c83b3833 100644
+--- a/src/workspace/scratchpad.cpp
++++ b/src/workspace/scratchpad.cpp
+@@ -273,6 +273,13 @@ namespace umbriel {
+ 
+   bool ScratchpadManager::hasScratchpad(std::string_view name) const { return findScratchpad(name) != nullptr; }
+ 
++  bool ScratchpadManager::returnsToNamedWorkspace(std::string_view connector, std::string_view workspace) const {
++    return std::ranges::any_of(m_entries, [&](const Entry& entry) {
++      return entry.returnWorkspaceNamed && entry.returnWorkspace == workspace
++          && (entry.returnOutput.empty() || entry.returnOutput == connector);
++    });
++  }
++
+   Workspace* ScratchpadManager::workspaceOf(std::string_view name) const {
+     const Scratchpad* scratchpad = findScratchpad(name);
+     return scratchpad != nullptr ? scratchpad->workspace.get() : nullptr;
+diff --git a/src/workspace/scratchpad.h b/src/workspace/scratchpad.h
+index d69d9824dead0a812c879f158217ad2e9f60cd45..e83a3d92777b40fb8673da357ce1268fb5ac2c87 100644
+--- a/src/workspace/scratchpad.h
++++ b/src/workspace/scratchpad.h
+@@ -45,6 +45,8 @@ namespace umbriel {
+     bool hasScratchpad(std::string_view name) const;
+     // The workspace that arranges scratchpad `name`'s windows, or null while the pad has no output.
+     Workspace* workspaceOf(std::string_view name) const;
++    // NX-084 local patch: whether any member's saved return location names `workspace` on output `connector`.
++    bool returnsToNamedWorkspace(std::string_view connector, std::string_view workspace) const;
+     // Every scratchpad workspace that exists. None is in an output's inventory, so passes over those add these.
+     std::vector<Workspace*> workspaces() const;
+     // Re-resolve each scratchpad workspace's layout from [layout] and its [[scratchpad]] `layout` keys.
+diff --git a/src/workspace/workspace.cpp b/src/workspace/workspace.cpp
+index 800e5ca85f60ef02d6303cc559357e7b4bf2ccca..7e2b167c83810a5357801ab25adc55a49fe66a75 100644
+--- a/src/workspace/workspace.cpp
++++ b/src/workspace/workspace.cpp
+@@ -2769,6 +2769,10 @@ namespace umbriel {
+ 
+   void Workspace::rename(std::string name, size_t index, bool named) {
+     bool changed = false;
++    // Declaration lineage belongs to one name. Callers that rename from a declaration set it again afterwards.
++    if (m_name != name || !named) {
++      m_declarationMaterialized = false;
++    }
+     if (m_name != name) {
+       m_name = std::move(name);
+       wlr_ext_workspace_handle_v1_set_name(m_handle, m_name.c_str());
+@@ -2911,7 +2915,9 @@ namespace umbriel {
+     const size_t count = resolved.workspaces.size();
+     m_workspaces.reserve(count);
+     for (size_t i = 0; i < count; ++i) {
++      const bool named = resolved.workspaces[i].named;
+       m_workspaces.push_back(createConfiguredWorkspace(std::move(resolved.workspaces[i]), i));
++      m_workspaces.back()->m_declarationMaterialized = named;
+     }
+ 
+     activate(m_workspaces.front().get());
+@@ -3143,6 +3149,7 @@ namespace umbriel {
+         Workspace* workspace = reusable->get();
+         ResolvedLayoutConfig layout = resolveWorkspaceLayout(config(), m_output->identity(), entry, workspace->index());
+         workspace->rename(entry, workspace->index(), true);
++        workspace->m_declarationMaterialized = true;
+         workspace->applyLayoutConfig(std::move(layout));
+         claimed.push_back(entry);
+         continue;
+@@ -3157,6 +3164,7 @@ namespace umbriel {
+       }
+       ResolvedLayoutConfig layout = resolveWorkspaceLayout(config(), m_output->identity(), entry, index);
+       auto workspace = createConfiguredWorkspace({entry, true, std::move(layout)}, index);
++      workspace->m_declarationMaterialized = true;
+       m_workspaces.insert(m_workspaces.begin() + static_cast<std::ptrdiff_t>(index), std::move(workspace));
+       claimed.push_back(entry);
+     }
+@@ -3210,11 +3218,13 @@ namespace umbriel {
+       if (next[i] == nullptr && i < old.size() && old[i] != nullptr) {
+         next[i] = std::move(old[i]);
+       }
++      const bool declared = resolved[i].named;
+       if (next[i] != nullptr) {
+         next[i]->rename(resolved[i].name, i, resolved[i].named);
+       } else {
+         next[i] = createConfiguredWorkspace(std::move(resolved[i]), i);
+       }
++      next[i]->m_declarationMaterialized = declared;
+     }
+ 
+     size_t excessTemporary = 0;
+@@ -3555,6 +3565,103 @@ namespace umbriel {
+     return ambiguous ? nullptr : displaced;
+   }
+ 
++  std::vector<Workspace*> WorkspaceGroup::storedWorkspaces() const {
++    std::vector<Workspace*> stored;
++    stored.reserve(storedWorkspaceCount());
++    for (const auto& entry : m_workspaces) {
++      stored.push_back(entry.get());
++    }
++    for (const auto& entry : m_reservedWorkspaces) {
++      stored.push_back(entry.get());
++    }
++    return stored;
++  }
++
++  bool WorkspaceGroup::declaresName(std::string_view name) const {
++    const ResolvedWorkspaceSet resolved = resolveWorkspacesForOutput(config(), m_output->identity());
++    return std::ranges::any_of(resolved.workspaces, [name](const ResolvedWorkspace& workspace) {
++      return workspace.named && workspace.name == name;
++    });
++  }
++
++  bool WorkspaceGroup::retireRedundantDeclaration(Workspace& redundant, std::string* reason) {
++    const auto refuse = [reason](const char* message) {
++      if (reason != nullptr) {
++        *reason = message;
++      }
++      return false;
++    };
++    const auto stored = std::ranges::find_if(m_workspaces, [&redundant](const auto& entry) {
++      return entry.get() == &redundant;
++    });
++    if (stored == m_workspaces.end() || redundant.group() != this) {
++      return refuse("redundant workspace is not in this output's visible inventory");
++    }
++    if (!m_dynamic) {
++      return refuse("output inventory is not dynamic");
++    }
++    if (slideActive() || revealActive()) {
++      return refuse("workspace transition in progress");
++    }
++    if (const Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
++      return refuse("overview is active");
++    }
++    if (!redundant.named() || redundant.scratchpad()) {
++      return refuse("redundant workspace is not a named workspace");
++    }
++    if (!redundant.declarationMaterialized() || !declaresName(redundant.name())) {
++      return refuse("redundant workspace is not a local declaration materialization");
++    }
++    if (redundant.transferred() || redundant.displacedWorkspace()) {
++      return refuse("redundant workspace is transferred or displaced");
++    }
++    if (&redundant == m_active || &redundant == m_previous || redundant.active()) {
++      return refuse("redundant workspace is active or previous");
++    }
++    if (redundant.hasViews() || !redundant.floatingStack().empty() || redundant.focusedView() != nullptr
++        || redundant.m_showDesktopFocus != nullptr) {
++      return refuse("redundant workspace holds windows or window state");
++    }
++    if (redundant.launchReserved() || redundant.hasPendingLaunchView()) {
++      return refuse("redundant workspace has a launch reservation");
++    }
++    if (redundant.layoutModeOverride().has_value()) {
++      return refuse("redundant workspace carries a runtime layout override");
++    }
++    if (redundant.switchTransitionActive() || redundant.layoutMotionActive() || redundant.arrangePending()
++        || !redundant.m_trackedCloseSnapshots.empty() || !redundant.m_heldCloseSnapshots.empty()) {
++      return refuse("redundant workspace has pending presentation state");
++    }
++    const std::string_view connector = m_output->identity().connector;
++    for (const auto& view : m_server->registry().all()) {
++      if (view->workspace() == &redundant) {
++        return refuse("a window still references the redundant workspace");
++      }
++      if (const auto& home = view->displacedHome();
++          home.has_value() && home->workspaceNamed && home->workspaceName == redundant.name()) {
++        return refuse("a displaced window is waiting to return to this name");
++      }
++    }
++    if (const ScratchpadManager* scratchpads = m_server->scratchpadManager();
++        scratchpads != nullptr && scratchpads->returnsToNamedWorkspace(connector, redundant.name())) {
++      return refuse("a scratchpad window returns to this name");
++    }
++
++    // Every check held in this event-loop turn. Apply the same demotion duplicate reconciliation uses, then the
++    // bookkeeping an ordinary transfer of this name away from its declaring output leaves behind.
++    const std::string name = redundant.name();
++    redundant.rename(std::to_string(redundant.index() + 1), redundant.index(), false);
++    if (std::ranges::find(m_transferredNames, name) == m_transferredNames.end()) {
++      m_transferredNames.push_back(name);
++    }
++    reconcileDynamic();
++    m_server->scheduleIpcWorkspacesEvent();
++    kLog.info(
++        "retired redundant declaration of workspace {} on {}", name, connector.empty() ? "output" : connector
++    );
++    return true;
++  }
++
+   Workspace* WorkspaceGroup::workspaceFromHandle(wlr_ext_workspace_handle_v1* handle) const {
+     for (const auto& entry : m_workspaces) {
+       if (entry->handle() == handle) {
+diff --git a/src/workspace/workspace.h b/src/workspace/workspace.h
+index 718c2e830ad91b8de5271e72d8969cc22b09c267..da0570237fda99530d211b7ec741b9a2a33763d9 100644
+--- a/src/workspace/workspace.h
++++ b/src/workspace/workspace.h
+@@ -77,6 +77,11 @@ namespace umbriel {
+     // generated for anonymous static or dynamic positions leave this false.
+     bool named() const { return m_named; }
+     bool transferred() const { return m_transferred; }
++    // True while this object is the local materialization of a named [[workspace]] declaration for its output:
++    // created or renamed from that declaration by group construction or inventory reconciliation. A transfer, a
++    // displaced refuge, a restored transfer, a protocol create or a later rename never sets it, so equal names alone
++    // never establish declaration lineage. NX-084 local patch.
++    bool declarationMaterialized() const { return m_declarationMaterialized; }
+     size_t index() const { return m_index; }
+     bool active() const { return m_active; }
+     bool scratchpad() const { return m_scratchpad; }
+@@ -353,6 +358,7 @@ namespace umbriel {
+     size_t m_index = 0;
+     bool m_named = false;
+     bool m_transferred = false;
++    bool m_declarationMaterialized = false;
+     bool m_active = false;
+     bool m_scratchpad = false;
+     std::shared_ptr<const DisplacedWorkspace> m_displacedWorkspace;
+@@ -454,6 +460,16 @@ namespace umbriel {
+     // same name are ambiguous and return null. Anonymous numeric labels are positions.
+     Workspace* workspaceNamed(std::string_view name) const;
+     Workspace* workspaceFromHandle(wlr_ext_workspace_handle_v1* handle) const;
++    // Every stored workspace, visible inventory first, then retained launch destinations.
++    std::vector<Workspace*> storedWorkspaces() const;
++    // Whether the resolved configuration declares `name` as a named workspace for this output.
++    bool declaresName(std::string_view name) const;
++    // NX-084 local patch. Retire `redundant`, an inert local materialization of this output's declaration whose name
++    // is owned by a verified transferred workspace on another output. Runs the local eligibility checks and, only if
++    // all hold, demotes the object to an anonymous position exactly as duplicate reconciliation does, records the
++    // name as transferred away (the state an ordinary transfer leaves), and lets dynamic reconciliation prune it.
++    // Returns false with a stable reason and no effect otherwise.
++    bool retireRedundantDeclaration(Workspace& redundant, std::string* reason);
+     size_t workspaceCount() const { return m_workspaces.size(); }
+     // Direction this output arranges its workspaces along, cached from configuration
+     // so rendering and input never re-resolve it per event.
+diff --git a/tests/harness/checks/workspace/retire_redundant.sh b/tests/harness/checks/workspace/retire_redundant.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..5b6082b5564a243e06d9a58f35965e3e7439aa6b
+--- /dev/null
++++ b/tests/harness/checks/workspace/retire_redundant.sh
+@@ -0,0 +1,82 @@
++#!/usr/bin/env bash
++# harness: outputs=2
++# NX-084 local patch. A populated transferred workspace and an inert duplicate of its declaration on the declaring
++# output: retiring the duplicate keeps the survivor's identity, windows and geometry, leaves exactly one copy, is a
++# no-op when repeated, survives refresh and reconnect, and leaves no suppression once the name goes home.
++set -euo pipefail
++# shellcheck source=../../retire_redundant_lib.sh
++source "$(dirname "$0")/../../retire_redundant_lib.sh"
++
++rr_build_collision
++survivor=$RR_SURVIVOR
++redundant=$RR_REDUNDANT
++members=$(rr_members "$survivor")
++[[ $(jq length <<< "$members") == 3 ]] || rr_fail "survivor does not hold the three setup windows"
++
++reply=$(rr_retire "$survivor" HEADLESS-2 "$redundant" HEADLESS-1) || rr_fail "eligible retirement refused: $reply"
++[[ $(jq -r '.retired_id' <<< "$reply") == "$redundant" && $(jq -r '.survivor_id' <<< "$reply") == "$survivor" ]] \
++  || rr_fail "retirement reply does not name the requested pair: $reply"
++"$UMBRIEL" settle
++
++check_survivor() {
++  local context=$1
++  [[ $(rr_copy_count ext-term) == 1 ]] || rr_fail "$context: ext-term is not unique"
++  [[ $(rr_copies ext-term) == "$survivor HEADLESS-2" ]] || rr_fail "$context: survivor identity or output changed"
++  [[ $(rr_members "$survivor") == "$members" ]] || rr_fail "$context: survivor windows or geometry changed"
++  [[ $(rr_field "$survivor" view_count) == 3 ]] || rr_fail "$context: survivor membership changed"
++  ! rr_inventory | jq -e --arg id "$redundant" 'any(.workspaces[]; .id == $id and .named)' > /dev/null \
++    || rr_fail "$context: retired object is still named"
++}
++check_survivor "after retirement"
++for title in rr-tile-one rr-tile-two rr-float; do
++  [[ -n $(rr_window_id "$title") ]] || rr_fail "window $title did not survive"
++done
++
++# Repeating the exact request is stale; a fresh generation finds nothing to retire. Neither has an effect.
++before=$(rr_inventory | jq -c '.workspaces')
++stale=$(rr_retire "$survivor" HEADLESS-2 "$redundant" HEADLESS-1 "$(jq -r '.generation' <<< "$reply")") \
++  && rr_fail "repeated request was accepted: $stale"
++fresh=$(rr_retire "$survivor" HEADLESS-2 "$redundant" HEADLESS-1) && rr_fail "fresh repeat was accepted: $fresh"
++[[ $fresh == *"refused"* ]] || rr_fail "fresh repeat was not refused: $fresh"
++[[ $(rr_inventory | jq -c '.workspaces') == "$before" ]] || rr_fail "refused repeats changed the inventory"
++
++# Refresh with unchanged declarations and with an unrelated change: no copy reappears.
++rr_msg config-reload
++"$UMBRIEL" settle
++check_survivor "after unchanged reload"
++rr_write_config $'[[workspace]]\nname = "rr-extra"\noutput = "HEADLESS-1"\n\n[colors.border]\nfocused = "#123456"'
++check_survivor "after unrelated reload"
++
++# Normal placement then completes with the stock transfer.
++rr_move ext-browser HEADLESS-1 HEADLESS-2
++rr_move ext-code HEADLESS-1 HEADLESS-2
++"$UMBRIEL" settle
++for name in ext-term ext-browser ext-code; do
++  [[ $(rr_copy_count "$name") == 1 && $(rr_copies "$name") == *" HEADLESS-2" ]] || rr_fail "$name not placed once on HEADLESS-2"
++done
++for name in main-term main-browser chat rr-extra; do
++  [[ $(rr_copy_count "$name") == 1 && $(rr_copies "$name") == *" HEADLESS-1" ]] || rr_fail "$name not unique on HEADLESS-1"
++done
++check_survivor "after placement"
++
++# Reconnecting the output restores the survivor without recreating the retired declaration.
++"$UMBRIEL" output-destroy HEADLESS-2 > /dev/null
++"$UMBRIEL" settle
++"$UMBRIEL" output-create HEADLESS-2 > /dev/null
++"$UMBRIEL" settle
++[[ $(rr_copy_count ext-term) == 1 && $(rr_copies ext-term) == *" HEADLESS-2" ]] || rr_fail "reconnect duplicated or lost ext-term"
++restored=$(rr_copies ext-term | cut -d' ' -f1)
++[[ $(rr_field "$restored" view_count) == 3 ]] || rr_fail "reconnect lost survivor windows"
++
++# Ownership ends when the name goes home: it moves back without a same-name rejection, is unique there, and can
++# roam again. Nothing remains suppressed.
++rr_move ext-term HEADLESS-2 HEADLESS-1
++"$UMBRIEL" settle
++[[ $(rr_copy_count ext-term) == 1 && $(rr_copies ext-term) == *" HEADLESS-1" ]] || rr_fail "ext-term did not return home"
++rr_msg config-reload
++"$UMBRIEL" settle
++[[ $(rr_copy_count ext-term) == 1 ]] || rr_fail "reload after returning home changed ext-term"
++rr_move ext-term HEADLESS-1 HEADLESS-2
++"$UMBRIEL" settle
++[[ $(rr_copy_count ext-term) == 1 && $(rr_copies ext-term) == *" HEADLESS-2" ]] || rr_fail "ext-term cannot roam again"
++echo "redundant declaration retired once; survivor identity, windows and geometry kept through refresh, reconnect and return"
+diff --git a/tests/harness/checks/workspace/retire_redundant_groups.sh b/tests/harness/checks/workspace/retire_redundant_groups.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..0b13bb0086c50d12f68d55379a32fa3af59131ed
+--- /dev/null
++++ b/tests/harness/checks/workspace/retire_redundant_groups.sh
+@@ -0,0 +1,38 @@
++#!/usr/bin/env bash
++# harness: outputs=2
++# NX-084 local patch. When two managed names are duplicated at once, neither is retired: the request is refused with
++# no effect, both copies of both names remain, and the populated owners are unchanged.
++set -euo pipefail
++# shellcheck source=../../retire_redundant_lib.sh
++source "$(dirname "$0")/../../retire_redundant_lib.sh"
++
++rr_write_config
++for name in ext-term ext-browser; do
++  rr_msg workspace-switch "$name" --output HEADLESS-1
++  rr_spawn "rr-$name"
++  rr_move "$name" HEADLESS-1 HEADLESS-2
++  "$UMBRIEL" settle
++done
++"$UMBRIEL" output-destroy HEADLESS-2 > /dev/null
++"$UMBRIEL" settle
++rr_write_config $'[[workspace]]\nname = "rr-extra"\noutput = "HEADLESS-1"'
++"$UMBRIEL" output-create HEADLESS-2 > /dev/null
++"$UMBRIEL" settle
++rr_msg workspace-switch main-term --output HEADLESS-1
++rr_msg workspace-switch chat --output HEADLESS-1
++"$UMBRIEL" settle
++for name in ext-term ext-browser; do
++  [[ $(rr_copy_count "$name") == 2 ]] || rr_fail "setup: $name is not duplicated"
++done
++
++owner() { rr_inventory | jq -r --arg n "$1" '.workspaces[] | select(.named and .name == $n and .output == "HEADLESS-2") | .id'; }
++copy() { rr_inventory | jq -r --arg n "$1" '.workspaces[] | select(.named and .name == $n and .output == "HEADLESS-1") | .id'; }
++before=$(rr_inventory | jq -c '.workspaces')
++members=$(rr_members "$(owner ext-term)")
++if reply=$(rr_retire "$(owner ext-term)" HEADLESS-2 "$(copy ext-term)" HEADLESS-1); then
++  rr_fail "retirement accepted with two duplicate groups: $reply"
++fi
++[[ $reply == *"refused: another duplicate name exists"* ]] || rr_fail "unexpected reply: $reply"
++[[ $(rr_inventory | jq -c '.workspaces') == "$before" ]] || rr_fail "refusal changed the inventory"
++[[ $(rr_members "$(owner ext-term)") == "$members" ]] || rr_fail "refusal changed the owner"
++echo "two simultaneous duplicate groups refused without effect"
+diff --git a/tests/harness/checks/workspace/retire_redundant_races.sh b/tests/harness/checks/workspace/retire_redundant_races.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..b8c1d1a278c9704944ebb258fd44c0c3cde8ada2
+--- /dev/null
++++ b/tests/harness/checks/workspace/retire_redundant_races.sh
+@@ -0,0 +1,77 @@
++#!/usr/bin/env bash
++# harness: outputs=2
++# NX-084 local patch. State that changes between the inventory read and the request is refused at mutation time:
++# a focus change, a window joining the duplicate, and an output that disappears and returns on the same connector.
++# A refusal never moves user focus. After a lost reply the current state, not the old request, decides: an applied
++# retirement cannot be replayed, and a fresh read of a still-eligible state can proceed.
++set -euo pipefail
++source "$UMBRIEL_HARNESS_LIB"
++# shellcheck source=../../retire_redundant_lib.sh
++source "$(dirname "$0")/../../retire_redundant_lib.sh"
++
++focused_id() { "$UMBRIEL" workspaces --json | jq -r '.[] | select(.focused) | .id'; }
++expect_refused() {
++  local label=$1 reason=$2 reply
++  shift 2
++  if reply=$(rr_retire "$@"); then rr_fail "$label: accepted: $reply"; fi
++  [[ $reply == *"refused: $reason"* ]] || rr_fail "$label: unexpected reply: $reply"
++  [[ $(rr_copy_count ext-term) == 2 ]] || rr_fail "$label: refusal changed the copies"
++  echo "refused as expected: $label"
++}
++
++rr_build_collision
++survivor=$RR_SURVIVOR
++redundant=$RR_REDUNDANT
++rr_msg workspace-switch chat --output HEADLESS-1
++"$UMBRIEL" settle
++
++# Focus moves after the read: stale, and the user's newer focus stays where it is.
++generation=$(rr_generation)
++rr_msg workspace-switch main-browser --output HEADLESS-1
++"$UMBRIEL" settle
++focus=$(focused_id)
++expect_refused "focus changed after read" "stale inventory generation" \
++  "$survivor" HEADLESS-2 "$redundant" HEADLESS-1 "$generation"
++[[ $(focused_id) == "$focus" ]] || rr_fail "refusal moved user focus"
++
++# A window joins the duplicate after the read: stale, then refused on its contents with a fresh read.
++generation=$(rr_generation)
++rr_msg workspace-switch ext-term --output HEADLESS-1
++rr_spawn rr-joiner
++rr_msg workspace-switch main-term --output HEADLESS-1
++rr_msg workspace-switch chat --output HEADLESS-1
++"$UMBRIEL" settle
++expect_refused "window joined after read" "stale inventory generation" \
++  "$survivor" HEADLESS-2 "$redundant" HEADLESS-1 "$generation"
++expect_refused "window joined, fresh read" "redundant workspace holds windows or window state" \
++  "$survivor" HEADLESS-2 "$redundant" HEADLESS-1
++rr_destroy rr-joiner
++
++# The external output leaves and returns on the same connector and mode between read and request.
++generation=$(rr_generation)
++"$UMBRIEL" output-destroy HEADLESS-2 > /dev/null
++"$UMBRIEL" settle
++"$UMBRIEL" output-create HEADLESS-2 > /dev/null
++"$UMBRIEL" settle
++expect_refused "same-connector reconnect after read" "stale inventory generation" \
++  "$survivor" HEADLESS-2 "$redundant" HEADLESS-1 "$generation"
++[[ $(rr_copy_count ext-term) == 2 ]] || rr_fail "reconnect changed the collision"
++# Identities on a returning connector can repeat, so only the generation ties a request to what was read.
++
++# A fresh read of the still-eligible state proceeds. Its reply is then treated as lost.
++survivor=$(rr_inventory | jq -r '.workspaces[] | select(.named and .name == "ext-term" and .output == "HEADLESS-2") | .id')
++generation=$(rr_generation)
++rr_retire "$survivor" HEADLESS-2 "$redundant" HEADLESS-1 "$generation" > /dev/null \
++  || rr_fail "fresh eligible retirement was refused"
++# Lost reply: re-read instead of trusting or replaying the request.
++[[ $(rr_copy_count ext-term) == 1 && $(rr_copies ext-term) == "$survivor HEADLESS-2" ]] \
++  || rr_fail "re-read after the lost reply does not show the applied retirement"
++before=$(rr_inventory | jq -c '.workspaces')
++if rr_retire "$survivor" HEADLESS-2 "$redundant" HEADLESS-1 "$generation" > /dev/null; then
++  rr_fail "unchanged replay after a lost reply was accepted"
++fi
++if rr_retire "$survivor" HEADLESS-2 "$redundant" HEADLESS-1 > /dev/null; then
++  rr_fail "replay with a fresh generation was accepted"
++fi
++[[ $(rr_inventory | jq -c '.workspaces') == "$before" ]] || rr_fail "replays changed the inventory"
++echo "stale, raced and replayed requests refused at mutation time; fresh eligible recovery proceeds once"
+diff --git a/tests/harness/checks/workspace/retire_redundant_refusals.sh b/tests/harness/checks/workspace/retire_redundant_refusals.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..2e4ffcc5ee11a47b79b7d5f5f225cd4084460256
+--- /dev/null
++++ b/tests/harness/checks/workspace/retire_redundant_refusals.sh
+@@ -0,0 +1,141 @@
++#!/usr/bin/env bash
++# harness: outputs=2
++# NX-084 local patch. Every unproven or unsafe retirement is refused with no effect: stale generation, swapped or
++# misbound identities, an active or previous duplicate, a runtime layout override, a retained unmapped window behind a
++# zero window count, a populated duplicate, a scratchpad return location, a displaced lookalike and a launch
++# reservation. The populated survivor never changes.
++set -euo pipefail
++source "$UMBRIEL_HARNESS_LIB"
++# shellcheck source=../../retire_redundant_lib.sh
++source "$(dirname "$0")/../../retire_redundant_lib.sh"
++
++rr_build_collision
++survivor=$RR_SURVIVOR
++redundant=$RR_REDUNDANT
++members=$(rr_members "$survivor")
++
++# Assert one refused request: non-zero status, the expected reason, and an identical inventory.
++refused() {
++  local label=$1 reason=$2
++  shift 2
++  local before reply after
++  before=$(rr_inventory | jq -c '.workspaces')
++  if reply=$(rr_retire "$@"); then
++    rr_fail "$label: accepted: $reply"
++  fi
++  [[ $reply == *"refused: $reason"* ]] || rr_fail "$label: unexpected reply: $reply"
++  echo "refused as expected: $label"
++  after=$(rr_inventory | jq -c '.workspaces')
++  [[ $after == "$before" ]] || rr_fail "$label: refused request changed the inventory"
++  [[ $(rr_members "$survivor") == "$members" ]] || rr_fail "$label: survivor changed"
++}
++# Leave the duplicate neither active nor previous.
++leave_duplicate() {
++  rr_msg workspace-switch main-term --output HEADLESS-1
++  rr_msg workspace-switch chat --output HEADLESS-1
++  "$UMBRIEL" settle
++}
++visit_duplicate() {
++  rr_msg workspace-switch ext-term --output HEADLESS-1
++  "$UMBRIEL" settle
++  [[ $(rr_field "$redundant" active) == true ]] || rr_fail "could not activate the duplicate"
++}
++leave_duplicate
++
++refused "stale generation" "stale inventory generation" \
++  "$survivor" HEADLESS-2 "$redundant" HEADLESS-1 "$(( $(rr_generation) - 1 ))"
++refused "swapped roles" "survivor is not a verified transferred owner" "$redundant" HEADLESS-1 "$survivor" HEADLESS-2
++refused "misbound output" "output binding changed" "$survivor" HEADLESS-1 "$redundant" HEADLESS-2
++refused "unknown identity" "workspace identity not found" "$survivor" HEADLESS-2 "HEADLESS-1:999" HEADLESS-1
++
++visit_duplicate
++refused "active duplicate" "redundant workspace is active or previous" "$survivor" HEADLESS-2 "$redundant" HEADLESS-1
++rr_msg workspace-switch main-term --output HEADLESS-1
++"$UMBRIEL" settle
++refused "previous duplicate" "redundant workspace is active or previous" "$survivor" HEADLESS-2 "$redundant" HEADLESS-1
++leave_duplicate
++
++visit_duplicate
++rr_msg workspace-set-layout master
++leave_duplicate
++refused "layout override" "redundant workspace carries a runtime layout override" \
++  "$survivor" HEADLESS-2 "$redundant" HEADLESS-1
++# A layout reload drops runtime overrides without touching the inventory.
++rr_write_config $'[[workspace]]\nname = "rr-extra"\noutput = "HEADLESS-1"\n\n[layout]\ngap = 5'
++[[ $(rr_field "$redundant" layout_override) == false && $(rr_copy_count ext-term) == 2 ]] \
++  || rr_fail "layout reload did not clear the override cleanly"
++# The gap change legitimately reflows the survivor's tiles; the baseline follows it.
++members=$(rr_members "$survivor")
++
++# False-empty: a toplevel that unmapped but is retained keeps a view with zero mapped windows.
++visit_duplicate
++mkfifo "$UMBRIEL_RUNTIME_DIR/rr-remap"
++exec {control_fd}<>"$UMBRIEL_RUNTIME_DIR/rr-remap"
++REMAP_ON_STDIN=1 "$RR_CLIENT" rr-retained <&"$control_fd" > "$UMBRIEL_RUNTIME_DIR/rr-retained.log" 2>&1 &
++retained_pid=$!
++await_window rr-retained
++rr_msg window-close "$(rr_window_id rr-retained)"
++await_lines "$UMBRIEL_RUNTIME_DIR/rr-retained.log" 'unmapped$' 1
++await_window_closed rr-retained
++leave_duplicate
++[[ $(rr_field "$redundant" window_count) == 0 ]] || rr_fail "retained case is not a zero-count workspace"
++if [[ $(rr_field "$redundant" view_count) != 0 ]]; then
++  refused "retained unmapped window" "redundant workspace holds windows or window state" \
++    "$survivor" HEADLESS-2 "$redundant" HEADLESS-1
++else
++  echo "note: this build releases the unmapped view from the workspace; retained case reduces to an empty workspace"
++fi
++kill "$retained_pid"
++wait "$retained_pid" 2> /dev/null || true
++"$UMBRIEL" settle
++
++# Two populated copies.
++visit_duplicate
++rr_spawn rr-occupant
++leave_duplicate
++refused "populated duplicate" "redundant workspace holds windows or window state" \
++  "$survivor" HEADLESS-2 "$redundant" HEADLESS-1
++
++# A scratchpad window whose saved return location is the duplicate's name on its output.
++rr_msg window-focus "$(rr_window_id rr-occupant)"
++"$UMBRIEL" settle
++rr_msg window-move-to-scratchpad
++for _ in $(seq 60); do
++  [[ $(rr_field "$redundant" view_count) == 0 ]] && break
++  sleep 0.05
++done
++leave_duplicate
++refused "scratchpad return location" "a scratchpad window returns to this name" \
++  "$survivor" HEADLESS-2 "$redundant" HEADLESS-1
++rr_destroy rr-occupant
++
++# A displaced refuge carrying the survivor's name while its output is gone is a lookalike, never an owner.
++"$UMBRIEL" output-destroy HEADLESS-2 > /dev/null
++"$UMBRIEL" settle
++refuge=$(rr_inventory | jq -r --arg r "$redundant" '.workspaces[] | select(.named and .name == "ext-term" and .displaced and .id != $r) | .id')
++[[ -n $refuge ]] || rr_fail "output loss did not leave a displaced refuge"
++# While the output is gone the survivor's windows ride on the refuge; it is the object that must not change.
++survivor=$refuge
++members=$(rr_members "$refuge")
++[[ $(jq length <<< "$members") == 3 ]] || rr_fail "refuge does not carry the survivor's windows"
++refused "displaced lookalike as survivor" "" "$refuge" HEADLESS-1 "$redundant" HEADLESS-1
++refused "displaced lookalike as duplicate" "" "$redundant" HEADLESS-1 "$refuge" HEADLESS-1
++"$UMBRIEL" output-create HEADLESS-2 > /dev/null
++"$UMBRIEL" settle
++survivor=$(rr_inventory | jq -r '.workspaces[] | select(.named and .name == "ext-term" and .output == "HEADLESS-2") | .id')
++[[ -n $survivor && $(rr_field "$survivor" view_count) == 3 && $(rr_copy_count ext-term) == 2 ]] \
++  || rr_fail "reconnect did not restore the collision"
++members=$(rr_members "$survivor")
++
++# A pending launch reserved on the duplicate. Last: the gated launch is never released.
++visit_duplicate
++gate="$UMBRIEL_RUNTIME_DIR/rr-gate"
++ready="$UMBRIEL_RUNTIME_DIR/rr-ready"
++mkfifo "$gate"
++exec {gate_fd}<>"$gate"
++rr_msg spawn "printf 'ready\\n' > '$ready'; read -r _ < '$gate'; exec '$RR_CLIENT' rr-late > /dev/null 2>&1"
++await_lines "$ready" 'ready$' 1
++leave_duplicate
++refused "launch reservation" "redundant workspace has a launch reservation" \
++  "$survivor" HEADLESS-2 "$redundant" HEADLESS-1
++echo "unsafe, stale and unproven retirements refused without effect"
+diff --git a/tests/harness/retire_redundant_lib.sh b/tests/harness/retire_redundant_lib.sh
+new file mode 100644
+index 0000000000000000000000000000000000000000..74c1d0ddbd2e821e11a98d0d12a5183ccc6b7f7e
+--- /dev/null
++++ b/tests/harness/retire_redundant_lib.sh
+@@ -0,0 +1,137 @@
++# Shared setup for the NX-084 redundant declaration checks (local patch). Sourced by checks/workspace/retire_*.sh.
++# Builds the observed class without replaying any historical session: a populated managed workspace that reached the
++# second output by an ordinary transfer, and an inert copy of the same declaration materialized on the first output.
++
++readonly RR_BASELINE="$(< "$UMBRIEL_CONFIG")"
++readonly RR_CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
++readonly RR_NAMES=(main-term main-browser chat ext-term ext-browser ext-code)
++
++rr_msg() { "$UMBRIEL" msg "$@" > /dev/null; }
++# Move a named workspace between outputs with the stock transfer, as the session watcher does.
++rr_move() { rr_msg workspace-move-to-output "$3" "$1" --output "$2"; }
++rr_inventory() { "$UMBRIEL" workspace-inventory --json; }
++rr_generation() { rr_inventory | jq -r '.generation'; }
++rr_window_id() { "$UMBRIEL" windows --json | jq -r --arg title "$1" '.[] | select(.title == $title) | .id'; }
++rr_fail() {
++  echo "$1"
++  rr_inventory | jq -c '.workspaces[] | {id, name, named, output, active, previous, view_count, transferred, displaced, declaration}' || true
++  exit 1
++}
++
++# $1: extra declaration text appended after the managed names (used to change the declaration set on reload).
++rr_write_config() {
++  local extra=${1:-}
++  local next="${UMBRIEL_CONFIG}.next"
++  printf '%s\n' "$RR_BASELINE" > "$next"
++  cat >> "$next" <<'EOF'
++
++[animation]
++enabled = false
++
++[output.HEADLESS-1]
++position = [0, 0]
++workspaces = "dynamic"
++
++[output.HEADLESS-2]
++position = [1280, 0]
++workspaces = "dynamic"
++EOF
++  local name
++  for name in "${RR_NAMES[@]}"; do
++    printf '\n[[workspace]]\nname = "%s"\noutput = "HEADLESS-1"\n' "$name" >> "$next"
++  done
++  if [[ -n $extra ]]; then
++    printf '\n%s\n' "$extra" >> "$next"
++  fi
++  mv "$next" "$UMBRIEL_CONFIG"
++  rr_msg config-reload
++  "$UMBRIEL" settle
++}
++
++declare -gA RR_PIDS=()
++rr_spawn() {
++  "$RR_CLIENT" "$1" 300 200 > "$UMBRIEL_RUNTIME_DIR/$1.log" 2>&1 &
++  RR_PIDS[$1]=$!
++  local _
++  for _ in $(seq 100); do
++    [[ -n $(rr_window_id "$1") ]] && return
++    sleep 0.05
++  done
++  echo "window $1 did not map"
++  exit 1
++}
++
++# The unmap client keeps its toplevel on a close request, so a window really leaves only when its client exits.
++rr_destroy() {
++  local pid=${RR_PIDS[$1]:?unknown window $1}
++  kill "$pid" 2> /dev/null || true
++  wait "$pid" 2> /dev/null || true
++  local _
++  for _ in $(seq 100); do
++    [[ -z $(rr_window_id "$1") ]] && break
++    sleep 0.05
++  done
++  "$UMBRIEL" settle
++}
++
++# Named copies of $1 as "id output" lines.
++rr_copies() {
++  rr_inventory | jq -r --arg name "$1" '.workspaces[] | select(.named and .name == $name) | "\(.id) \(.output)"'
++}
++rr_copy_count() { rr_inventory | jq --arg name "$1" '[.workspaces[] | select(.named and .name == $name)] | length'; }
++rr_field() {
++  rr_inventory | jq -r --arg id "$1" --arg field "$2" '.workspaces[] | select(.id == $id) | .[$field]'
++}
++
++# Window titles of a workspace, sorted, plus each window's geometry and floating state.
++rr_members() {
++  "$UMBRIEL" windows --json | jq -c --arg id "$1" '[.[] | select(.workspace == $id) | {title, x, y, w, h, floating}] | sort_by(.title)'
++}
++
++# Produce the observed class: ext-term populated and transferred to HEADLESS-2, an inert declared ext-term on
++# HEADLESS-1, every other managed name unique. Route: transfer, lose the output, change the declaration set while it
++# is gone, and bring the output back. Sets RR_SURVIVOR and RR_REDUNDANT.
++rr_build_collision() {
++  rr_write_config
++  rr_msg workspace-switch ext-term --output HEADLESS-1
++  rr_spawn rr-tile-one
++  rr_spawn rr-tile-two
++  rr_spawn rr-float
++  rr_msg window-toggle-floating
++  rr_msg workspace-move-to-output HEADLESS-2 ext-term --output HEADLESS-1
++  "$UMBRIEL" settle
++  [[ $(rr_copies ext-term) == *HEADLESS-2 ]] || rr_fail "setup: ext-term did not transfer"
++  [[ $(rr_copy_count ext-term) == 1 ]] || rr_fail "setup: transfer left a duplicate"
++
++  "$UMBRIEL" output-destroy HEADLESS-2 > /dev/null
++  "$UMBRIEL" settle
++  rr_write_config $'[[workspace]]\nname = "rr-extra"\noutput = "HEADLESS-1"'
++  "$UMBRIEL" output-create HEADLESS-2 > /dev/null
++  "$UMBRIEL" settle
++  # The extra declaration stays: changing the declaration set again with both outputs present is a separate stock
++  # reconciliation, not part of the observed class.
++  rr_msg workspace-switch main-term --output HEADLESS-1
++  "$UMBRIEL" settle
++
++  [[ $(rr_copy_count ext-term) == 2 ]] || rr_fail "setup: the observed duplicate class was not produced"
++  RR_SURVIVOR=$(rr_inventory | jq -r '.workspaces[] | select(.named and .name == "ext-term" and .output == "HEADLESS-2") | .id')
++  RR_REDUNDANT=$(rr_inventory | jq -r '.workspaces[] | select(.named and .name == "ext-term" and .output == "HEADLESS-1") | .id')
++  [[ -n $RR_SURVIVOR && -n $RR_REDUNDANT ]] || rr_fail "setup: copies are not one per output"
++  [[ $(rr_field "$RR_SURVIVOR" view_count) == 3 && $(rr_field "$RR_SURVIVOR" transferred) == true ]] \
++    || rr_fail "setup: survivor is not the populated transferred owner"
++  [[ $(rr_field "$RR_REDUNDANT" view_count) == 0 && $(rr_field "$RR_REDUNDANT" declaration) == true ]] \
++    || rr_fail "setup: redundant copy is not an inert declaration"
++  local name
++  for name in "${RR_NAMES[@]}"; do
++    [[ $name == ext-term ]] && continue
++    [[ $(rr_copy_count "$name") == 1 ]] || rr_fail "setup: $name is not unique"
++  done
++}
++
++# Request a retirement with the current generation unless one is given. Prints the reply; returns the CLI status.
++rr_retire() {
++  local survivor=$1 survivor_output=$2 redundant=$3 redundant_output=$4 generation=${5:-}
++  [[ -n $generation ]] || generation=$(rr_generation)
++  "$UMBRIEL" workspace-retire-redundant ext-term "$survivor" "$survivor_output" "$redundant" "$redundant_output" \
++    "$generation" --json 2>&1
++}
