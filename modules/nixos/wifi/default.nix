@@ -359,6 +359,9 @@ let
     "Kcafe" = {
       pskRaw = "ext:kh_kcafe";
     };
+    "Thuc CAFE 5G" = {
+      pskRaw = "ext:kh_thuc";
+    };
     "Full House T4.1" = {
       pskRaw = "ext:kh_fullhouse";
     };
