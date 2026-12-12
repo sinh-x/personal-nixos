@@ -2,6 +2,7 @@
   lib,
   adapter,
   fileDrawer,
+  fileManager,
   homeDirectory,
 }:
 let
@@ -17,7 +18,7 @@ let
     "Mod+B" = script "rofi_bluetooth";
     "Mod+X" = "spawn umbriel-controls power-menu";
     "Mod+A" = "spawn umbriel-capture menu";
-    "Mod+E" = "spawn thunar";
+    "Mod+E" = "spawn ${fileManager}";
     "Mod+Shift+E" = "spawn-floating ${fileDrawer}/bin/umbriel-file-drawer";
     "Mod+Shift+W" = command "spawn browser";
     "Ctrl+Alt+W" = command "select all";

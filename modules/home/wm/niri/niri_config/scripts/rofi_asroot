@@ -15,17 +15,25 @@ term="alacritty --class alacritty-float,alacritty-float --config-file /home/$USE
 layout=`cat ${RASI} | grep 'USE_ICON' | cut -d'=' -f2`
 if [[ "$layout" == 'NO' ]]; then
 	option_1="󰆍 Alacritty"
-	option_2="󰉋 Thunar"
+	thunar_label="󰉋 Thunar"
 	option_3="󱩼 Geany"
 	option_4="󰙅 Ranger"
 	option_5=" Vim"
 else
 	option_1="󰆍"
-	option_2="󰉋"
+	thunar_label="󰉋"
 	option_3="󱩼"
 	option_4="󰙅"
 	option_5=""
 fi
+
+# Don't offer a root file manager on desktops that no longer ship Thunar.
+options=("$option_1")
+if command -v thunar >/dev/null; then
+	option_2="$thunar_label"
+	options+=("$option_2")
+fi
+options+=("$option_3" "$option_4" "$option_5")
 
 # Rofi CMD
 rofi_cmd() {
@@ -38,7 +46,7 @@ rofi_cmd() {
 
 # Pass variables to rofi dmenu
 run_rofi() {
-	echo -e "$option_1\n$option_2\n$option_3\n$option_4\n$option_5" | rofi_cmd
+	printf '%s\n' "${options[@]}" | rofi_cmd
 }
 
 # Execute Command

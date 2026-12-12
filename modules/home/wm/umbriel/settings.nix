@@ -2,6 +2,7 @@
   lib,
   adapter,
   fileDrawer,
+  fileManager,
   homeDirectory,
   primary,
 }:
@@ -11,6 +12,7 @@ let
       lib
       adapter
       fileDrawer
+      fileManager
       homeDirectory
       ;
   };

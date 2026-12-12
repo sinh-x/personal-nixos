@@ -25,7 +25,7 @@ Source: [Umbriel bindings](../modules/home/wm/umbriel/bindings.nix), [desktop se
 | `Alt+F2` | Rofi command runner |
 | `Super+O` | Toggle workspace overview |
 | `Super+N`, `Super+B` | Network menu, Bluetooth menu |
-| `Super+E`, `Super+Shift+E` | Open Thunar, open the [file drawer](umbriel-file-drawer.md#use-the-drawer) |
+| `Super+E`, `Super+Shift+E` | Open Luciole, open the [file drawer](umbriel-file-drawer.md#use-the-drawer) |
 | `Super+Shift+W` | Launch the browser |
 | `Ctrl+Alt+W` | Pick an existing window |
 | `Ctrl+Alt+T`, `Ctrl+Alt+B` | Pick an existing Ghostty window, pick an existing browser window |

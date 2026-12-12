@@ -11,6 +11,10 @@ in
   options.modules.wm.niri = {
     enable = lib.mkEnableOption "niri";
 
+    fileManager = lib.mkPackageOption pkgs "thunar" {
+      extraDescription = "The file manager installed for the desktop and used by its folder shortcut.";
+    };
+
     globalSessionIdentity = lib.mkOption {
       type = lib.types.bool;
       default = true;
@@ -150,7 +154,7 @@ in
       swaylock
 
       # File management
-      thunar
+      cfg.fileManager
       tumbler
 
       # System monitor

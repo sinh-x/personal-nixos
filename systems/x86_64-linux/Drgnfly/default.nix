@@ -91,6 +91,7 @@ in
       };
       niri = {
         enable = true;
+        fileManager = pkgs.luciole;
         greetd.enable = true;
         # Password authentication lets PAM unlock the encrypted login keyring.
         greetd.autoLogin.enable = false;

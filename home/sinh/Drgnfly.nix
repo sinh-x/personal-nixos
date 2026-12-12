@@ -74,6 +74,7 @@ in
     enable = true;
     defaultApplications = {
       "x-scheme-handler/claude" = "com.anthropic.Claude.desktop";
+      "inode/directory" = "dev.noctalia.luciole.desktop";
 
       # Browser - Zen Twilight
       "x-scheme-handler/http" = "zen-twilight.desktop";

@@ -34,7 +34,9 @@ drawer = config["keybinds"][drawer_chord]
 assert drawer["repeat"] is False
 assert re.fullmatch(r"spawn-floating /nix/store/[^ /]+/bin/umbriel-file-drawer", drawer["action"])
 assert config["keybinds"]["Alt+F1"] == {"action": "spawn noctalia msg panel-toggle launcher"}
-assert config["keybinds"]["Mod+E"] == {"action": "spawn thunar"}
+file_manager = config["keybinds"]["Mod+E"]["action"].removeprefix("spawn ")
+assert config["keybinds"]["Mod+E"] == {"action": f"spawn {file_manager}"}
+assert re.fullmatch(r"/nix/store/[^ /]+/bin/luciole", file_manager)
 # Store prefixes differ between manifest fixture and real installed helper.
 for target, record in by_target.items():
     binding = config["keybinds"][target]
@@ -113,6 +115,7 @@ assert "startup" in config["general"]["autostart"][0]
 assert "noctalia" not in config["general"]["autostart"][0]
 assert not set(config["environment"]) & {"XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "XDG_SESSION_TYPE"}
 niri = niri_path.read_text()
+assert f'Mod+E {{ spawn "{file_manager}"; }}' in niri
 for daemon in ('spawn-at-startup "mako"', 'spawn-at-startup "awww-daemon"', 'spawn-at-startup "wl-paste"', 'spawn-at-startup "fcitx5"', '~/.config/niri/scripts/statusbar', 'sleep 1 && ~/.config/niri/scripts/wallpaper --default'):
     assert daemon not in niri, "duplicate unsupervised Niri shell startup"
 rendered = pattern.findall(niri)

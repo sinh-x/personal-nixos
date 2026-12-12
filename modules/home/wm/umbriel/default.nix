@@ -53,6 +53,7 @@ let
   desktop = import ./settings.nix {
     inherit lib adapter fileDrawer;
     inherit (config.home) homeDirectory;
+    fileManager = lib.getExe osConfig.modules.wm.niri.fileManager;
     primary = primaryOutput;
   };
   noctalia = pkgs.writeShellApplication {

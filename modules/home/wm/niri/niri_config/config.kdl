@@ -210,7 +210,7 @@ binds {
     Mod+A hotkey-overlay-title="Screenshot Menu" { spawn "bash" "-c" "~/.config/niri/scripts/rofi_screenshot"; }
 
     // Apps
-    Mod+E { spawn "thunar"; }
+    Mod+E { spawn "@FILE_MANAGER@"; }
     Mod+Shift+W { spawn "bash" "-c" "~/.config/niri/scripts/smart_spawn browser"; }
     Ctrl+Alt+W hotkey-overlay-title="Window Switcher" { spawn "rofi" "-show" "window"; }
     Ctrl+Alt+T hotkey-overlay-title="Ghostty Switcher" { spawn "bash" "-c" "~/.config/niri/scripts/rofi_ghostty_switcher"; }

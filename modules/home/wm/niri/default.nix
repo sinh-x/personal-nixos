@@ -65,6 +65,7 @@ in
       let
         primaryOutput = if cfg.monitors.primary != null then cfg.monitors.primary else "eDP-1";
         configTemplate = builtins.readFile ./niri_config/config.kdl;
+        fileManager = osConfig.modules.wm.niri.fileManager or pkgs.thunar;
         spawnAtStartupApps = ''spawn-at-startup "bash" "-c" "~/.config/niri/scripts/startup_apps"'';
         # Two-pass substitution: first insert user content (which may contain @PRIMARY_OUTPUT@),
         # then resolve @PRIMARY_OUTPUT@ in the combined result
@@ -75,12 +76,14 @@ in
               "@WINDOW_RULES_EXTRA@"
               "@KEYBINDS_EXTRA@"
               "@SPAWN_AT_STARTUP_APPS@"
+              "@FILE_MANAGER@"
             ]
             [
               cfg.extraWorkspaces
               cfg.extraWindowRules
               cfg.extraKeybinds
               spawnAtStartupApps
+              (lib.getExe fileManager)
             ]
             configTemplate;
         resolvedConfig = builtins.replaceStrings [ "@PRIMARY_OUTPUT@" ] [ primaryOutput ] withUserContent;

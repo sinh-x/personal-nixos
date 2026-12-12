@@ -20,6 +20,7 @@ let
     inherit lib;
     adapter = "/fixture";
     fileDrawer = "/fixture";
+    fileManager = "/fixture/bin/luciole";
     homeDirectory = "/home/sinh";
     primary = "eDP-1";
   };
@@ -46,6 +47,10 @@ pkgs.runCommand "umbriel-trial" { nativeBuildInputs = [ pkgs.python3 ]; } ''
     ${../../modules/home/wm/niri/niri_config/scripts/startup_apps}
   # Check the assembled Home Manager product, not just option declarations.
   test ! -e ${home.home.path}/bin/logseq
+  test -x ${lib.getExe trial.modules.wm.niri.fileManager}
+  grep -Fx 'inode/directory=dev.noctalia.luciole.desktop' ${
+    home.xdg.configFile."mimeapps.list".source
+  }
   cmp ${home.home.activationPackage}/home-files/.config/niri/scripts/startup_apps \
     ${../../modules/home/wm/niri/niri_config/scripts/startup_apps}
   test "$(readlink -f ${home.home.activationPackage}/home-files/.config/niri/scripts/workspace_monitors)" = \

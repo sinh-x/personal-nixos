@@ -2,7 +2,7 @@
 
 On Drgnfly's Umbriel session, **Super+Shift+E** opens one file drawer. With the
 search box empty, it shows **Pinned** before **Recent**. This does not replace
-**Alt+F1** (Noctalia app launcher) or **Super+E** (Thunar), and it does not add a
+**Alt+F1** (Noctalia app launcher) or **Super+E** (Luciole), and it does not add a
 binding to Niri.
 
 ## Choose search folders
@@ -55,8 +55,7 @@ Pins and Recent are stored in `umbriel-file-drawer/state.json` under
 `$XDG_STATE_HOME` (default `~/.local/state`). They contain local paths, not file
 contents. If state is unreadable or damaged, the drawer reports the error rather
 than replacing it. Keep the file for recovery. To roll back the product, return
-to the previous generation; this does not remove the local state. Thunar remains
-available.
+to the previous generation; this does not remove the local state.
 
 ## Operator checks after approval to test a generation
 
@@ -66,7 +65,7 @@ available.
 2. Use two harmless same-name files in separate configured folders, an outside
    duplicate and two file types with existing associations. Search, choose by
    parent path, pin without opening, open the intended file, and reopen to check
-   Recent and unpin behavior. An outside open from Thunar must not enter Recent.
+   Recent and unpin behavior. An outside open from Luciole must not enter Recent.
 3. Clear a query quickly, including while results are pending. Move a pinned
    test file and verify that selecting it reports failure without opening its
    twin. Test the history-save warning only with disposable `XDG_STATE_HOME`:
