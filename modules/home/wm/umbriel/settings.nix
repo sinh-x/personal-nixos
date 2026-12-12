@@ -182,16 +182,17 @@ in
       };
     };
     appearance = {
-      border_width = 2;
-      outer_border_width = 4;
+      # Keep the total border width at six pixels; give the focus color more room.
+      border_width = 5;
+      outer_border_width = 1;
       corner_radius = 0;
       shadow.enabled = false;
       title_bar.mode = "off";
     };
     colors.border = {
-      focused = "#7fc8ff";
-      unfocused = "#505050";
-      outer = "#E4A85F";
+      focused = "#5DE7FF";
+      unfocused = "#414B5C";
+      outer = "#171B24";
     };
     output = {
       "LG Display 0x06AA Unknown" = {
