@@ -148,7 +148,7 @@ in
     coding = {
       editor.vscode.enable = false;
       docker.enable = true;
-      codex.enable = false;
+      codex.enable = true;
       claudecode.enable = true;
       opencode.enable = true;
       droid.enable = true;
