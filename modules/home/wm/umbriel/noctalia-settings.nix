@@ -34,6 +34,8 @@ in
     clipboard_enabled = true;
     clipboard_auto_paste = "off";
     screenshot = {
+      remember_last_region = true;
+      confirm_region = true;
       annotate = true;
       skip_annotate_on_copy_save = false;
       save_to_file = false;
