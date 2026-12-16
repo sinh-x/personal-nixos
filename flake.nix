@@ -128,7 +128,7 @@
     opencode.url = "github:sinh-x/opencode/sinh-x-dev";
 
     claude-code-nix = {
-      url = "github:sadjow/claude-code-nix/v2.1.337";
+      url = "github:sadjow/claude-code-nix/v2.1.348";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.systems.follows = "systems";
     };
