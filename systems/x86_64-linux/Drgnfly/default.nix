@@ -318,6 +318,14 @@ in
   programs.steam.enable = false;
 
   # QEMU/KVM virtualization for VM testing
+  # Keep automatically allocated Docker bridges away from 192.168.x.x Wi-Fi gateways.
+  virtualisation.docker.daemon.settings.default-address-pools = [
+    {
+      base = "10.240.0.0/16";
+      size = 24;
+    }
+  ];
+
   virtualisation.libvirtd.enable = true;
   programs.virt-manager.enable = true;
 
