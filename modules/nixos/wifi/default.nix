@@ -368,6 +368,9 @@ let
     "Alam Roastery" = {
       pskRaw = "ext:kh_alam";
     };
+    "Bao ngoc 3" = {
+      pskRaw = "ext:hcm_baongoc_q7";
+    };
     "Faro Cafe 5G" = {
       pskRaw = "ext:hcm_faro";
     };
