@@ -321,7 +321,7 @@ in
   # Keep automatically allocated Docker bridges away from 192.168.x.x Wi-Fi gateways.
   virtualisation.docker.daemon.settings.default-address-pools = [
     {
-      base = "10.240.0.0/16";
+      base = "10.253.0.0/16";
       size = 24;
     }
   ];
