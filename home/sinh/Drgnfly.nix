@@ -13,6 +13,32 @@ let
   moneydance = pkgs.moneydance.override {
     openjdk25 = pkgs.openjdk21;
   };
+
+  # Keep Drgnfly's Pi current without moving the shared nixpkgs pin.
+  # Pins from nixpkgs 23bf3288d87fd6d46b0f2ef6e7050b770839f5d6.
+  piCodingAgent =
+    let
+      version = "1.10.0";
+      npmDepsHash = "sha256-Y9cQ9Ow4hC/nY7fxpDziEPU3BNVZXsWXYHvYQGI7X30=";
+      src = pkgs.fetchFromGitHub {
+        owner = "earendil-works";
+        repo = "pi";
+        tag = "v${version}";
+        hash = "sha256-ip/MzyjVi29f2MoYCYYPIN3UpeUmAElD2U7D/h5A6KE=";
+      };
+    in
+    pkgs.pi-coding-agent.overrideAttrs {
+      inherit version src npmDepsHash;
+      npmDeps = pkgs.fetchNpmDeps {
+        inherit src;
+        name = "pi-coding-agent-${version}-npm-deps";
+        hash = npmDepsHash;
+      };
+      modelData = pkgs.fetchurl {
+        url = "https://registry.npmjs.org/@earendil-works/pi-ai/-/pi-ai-${version}.tgz";
+        hash = "sha256-9CBEAIPUAZ6VfrqoytZ9gYc8ZmIy8Ii5vE3UrlWNfBE=";
+      };
+    };
 in
 {
   imports = [
@@ -42,7 +68,7 @@ in
       antigravity-cli
       neon-cli # Official Neon CLI, pinned independently of the WebDAV library
       personal-google-mcp
-      pi-coding-agent
+      piCodingAgent
       claude-desktop
     ];
 
