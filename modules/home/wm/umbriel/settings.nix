@@ -211,8 +211,17 @@ in
           0
         ];
       };
+      # Keep the alternate reported model name and its lower-refresh profile.
       "MaxCom Technical Inc 0x1B1A 0x20230808" = {
         mode = "2560x1600@59.995";
+        scale = 1.0;
+        position = [
+          4992
+          0
+        ];
+      };
+      "MaxCom Technical Inc MEITIANHAO 0x20230808" = {
+        mode = "2560x1600@143.992";
         scale = 1.0;
         position = [
           4992
