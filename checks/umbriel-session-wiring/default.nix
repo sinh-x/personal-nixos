@@ -47,6 +47,7 @@ let
   greeter = trial.services.greetd.settings;
   # NX-084: one locally patched build of the pinned input for every consumer.
   retirePatch = ../../modules/nixos/wm/umbriel/patches/nx-084-retire-redundant-declaration.patch;
+  emptyTransferPatch = ../../modules/nixos/wm/umbriel/patches/return-empty-workspace-transfers.patch;
   stockUmbriel = inputs.umbriel.packages.${pkgs.stdenv.hostPlatform.system}.default;
   umbrielPackage = trial.programs.umbriel.package;
   otherHosts = map (name: inputs.self.nixosConfigurations.${name}.config) [
@@ -71,7 +72,12 @@ assert
   ];
 assert lib.all (host: !host.modules.wm.umbriel.enable) otherHosts;
 assert trial.programs.umbriel.enable;
-assert umbrielPackage.patches == (stockUmbriel.patches or [ ]) ++ [ retirePatch ];
+assert
+  umbrielPackage.patches == (stockUmbriel.patches or [ ])
+  ++ [
+    retirePatch
+    emptyTransferPatch
+  ];
 assert umbrielPackage.src == stockUmbriel.src;
 assert umbrielPackage.outPath != stockUmbriel.outPath;
 assert home.programs.umbriel.package.outPath == umbrielPackage.outPath;
@@ -201,7 +207,7 @@ pkgs.runCommand "umbriel-session-wiring" { nativeBuildInputs = [ pkgs.python3 ];
   # Check the rendered login entry, without starting the greeter or compositor.
   grep -Fx 'Name=Umbriel' ${primary.modules.wm.niri.greetd.sessionPackage}/share/wayland-sessions/umbriel.desktop
   grep -Fx 'Name=Niri' ${builtins.head primary.modules.wm.niri.greetd.extraSessionPackages}/share/wayland-sessions/niri.desktop
-  # The Umbriel login launches the same patched build (NX-084), and the Niri
+  # The Umbriel login launches the same patched build, and the Niri
   # fallback launcher does not reference Umbriel at all.
   grep -RqF '${umbrielPackage}/bin/start-umbriel' ${primary.modules.wm.niri.greetd.sessionPackage}/bin/
   ! grep -RqF '${stockUmbriel}' ${primary.modules.wm.niri.greetd.sessionPackage}/bin/

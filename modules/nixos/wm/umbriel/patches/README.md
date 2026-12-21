@@ -56,3 +56,25 @@ an inert declaration on the enabled laptop. It sends at most one request per
 Normal moves run only after a readback shows unique names and an unchanged survivor. On a
 stock compositor the inventory command is missing, so placement stays blocked as before.
 Injected fixtures: `RecoveryFixtures` in `checks/umbriel-session-wiring/test-ipc.py`.
+
+## return-empty-workspace-transfers.patch
+
+Applied after NX-084. On output removal or disable, stock Umbriel evacuates workspaces
+through their views, so an empty transferred workspace would disappear. This patch
+moves the original empty workspace back to an enabled output that uniquely declares
+its name, if no other enabled output already has that name. It does not select the
+workspace on the destination. Occupied workspaces and the duplicate-retirement IPC
+retain their existing behavior.
+
+`checks/umbriel-session-wiring/empty-transfer.sh` checks identity, destination
+selection, and name uniqueness across removal/reconnect and disable/re-enable, with
+an existing same-name collision on another output. Run it from the repository root
+on a machine with a DRM render device (the sandboxed Nix check has none):
+
+```sh
+scratch=$(mktemp -d)
+CHECK_DIR="$PWD/checks/umbriel-session-wiring" CHECK_DURATIONS_FILE="$scratch/timings" \
+  bash <pinned-source>/tests/harness/check.sh <patched-package>/bin/umbriel empty-transfer -j1
+```
+
+This uses private sockets and does not touch the running desktop.

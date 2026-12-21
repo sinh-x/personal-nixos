@@ -1,0 +1,107 @@
+diff --git a/src/server/server_events.cpp b/src/server/server_events.cpp
+--- a/src/server/server_events.cpp
++++ b/src/server/server_events.cpp
+@@ -2866,6 +2866,47 @@ namespace umbriel {
+         });
+       }
+     }
++    // Empty transfers have no views to carry their name through the evacuation
++    // below. Return them to a live output that declares the name instead of
++    // dropping them with this group. Keep all occupied workspaces on the stock
++    // evacuation path, including retained or unmapped views.
++    if (sourceGroup != nullptr && !m_stopping) {
++      std::vector<Workspace*> emptyTransfers;
++      for (size_t index = 0; index < sourceGroup->workspaceCount(); ++index) {
++        Workspace* workspace = sourceGroup->workspaceAt(index);
++        if (workspace->named() && workspace->transferred() && !workspace->displacedWorkspace()
++            && !workspace->hasViews() && sourceGroup->workspaceNamed(workspace->name()) == workspace
++            && std::ranges::none_of(m_registry.all(), [workspace](const auto& view) {
++                 return view->workspace() == workspace;
++               })) {
++          emptyTransfers.push_back(workspace);
++        }
++      }
++      // Transferring updates indices and prunes anonymous slots, not these named workspaces.
++      for (Workspace* workspace : emptyTransfers) {
++        WorkspaceGroup* home = nullptr;
++        for (const auto& output : m_outputs) {
++          if (output.get() == source || !output->desktopEnabled() || !output->wlr()->enabled
++              || output->workspaceGroup() == nullptr) {
++            continue;
++          }
++          WorkspaceGroup* group = output->workspaceGroup();
++          const bool declaresName = group->declaresName(workspace->name());
++          if (std::ranges::any_of(group->storedWorkspaces(), [workspace](const Workspace* candidate) {
++                return candidate->named() && candidate->name() == workspace->name();
++              }) || (declaresName && home != nullptr)) {
++            home = nullptr;
++            break;
++          }
++          if (declaresName) {
++            home = group;
++          }
++        }
++        if (home != nullptr) {
++          sourceGroup->transferTo(*workspace, *home, nullptr, false);
++        }
++      }
++    }
+     const auto rememberWorkspace = [this](Workspace* workspace, Output* output, bool tiledOnly) {
+       std::shared_ptr<const DisplacedWorkspace> origin = workspace->displacedWorkspace();
+       if (!origin) {
+diff --git a/src/workspace/workspace.cpp b/src/workspace/workspace.cpp
+--- a/src/workspace/workspace.cpp
++++ b/src/workspace/workspace.cpp
+@@ -3936,4 +3936,6 @@ namespace umbriel {
+-  bool WorkspaceGroup::transferTo(Workspace& source, WorkspaceGroup& destination, std::string* error) {
++  bool WorkspaceGroup::transferTo(
++      Workspace& source, WorkspaceGroup& destination, std::string* error, bool activateDestination
++  ) {
+     const auto reject = [error](const char* message) {
+       if (error != nullptr) {
+         *error = message;
+@@ -3987,12 +3989,14 @@ namespace umbriel {
+     destination.m_workspaces.insert(
+         destination.m_workspaces.begin() + static_cast<std::ptrdiff_t>(destinationIndex), std::move(moving)
+     );
+-    if (destination.m_active != nullptr) {
+-      destination.m_previous = destination.m_active;
+-      destination.m_active->setActive(false);
++    if (activateDestination || destination.m_active == nullptr) {
++      if (destination.m_active != nullptr) {
++        destination.m_previous = destination.m_active;
++        destination.m_active->setActive(false);
++      }
++      destination.m_active = workspace;
++      workspace->setActive(true);
+     }
+-    destination.m_active = workspace;
+-    workspace->setActive(true);
+     refreshWorkspaceMetadata();
+     destination.refreshWorkspaceMetadata();
+     reconcileDynamic();
+@@ -4008,7 +4012,9 @@ namespace umbriel {
+         overview->onViewWorkspaceChanged(view);
+       }
+     }
+-    m_server->cursor()->clearConstraint();
++    if (activateDestination) {
++      m_server->cursor()->clearConstraint();
++    }
+     m_server->scheduleDisplacedViewRestore();
+     return true;
+   }
+diff --git a/src/workspace/workspace.h b/src/workspace/workspace.h
+--- a/src/workspace/workspace.h
++++ b/src/workspace/workspace.h
+@@ -467,7 +467,9 @@ namespace umbriel {
+     Workspace* createWorkspace(const char* name);
+     // Move the workspace object after the destination's active member, retaining its identity, layout, and views.
+-    bool transferTo(Workspace& source, WorkspaceGroup& destination, std::string* error);
++    bool transferTo(
++        Workspace& source, WorkspaceGroup& destination, std::string* error, bool activateDestination = true
++    );
+     // Acquire a temporary workspace for one absent home, including on a fixed output. Explicit names survive, while
+     // anonymous workspaces use their new numeric position. Original identities keep matching names separate.
+     Workspace* displacedDestination(std::shared_ptr<const DisplacedWorkspace> origin);
+     // Recreate runtime inventory at its saved position when the output receiving a transfer returns.

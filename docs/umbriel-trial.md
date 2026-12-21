@@ -144,7 +144,11 @@ on the same connector must expose an identity change or a disconnect edge.
 
 The watcher moves native whole workspaces only, checks all eight name/ID/output
 bindings before and after moves, and avoids blind replay after an uncertain reply.
-It does not move individual windows, recreate names, or reload the compositor.
+When an external output is removed or disabled, the patched compositor returns an
+empty transferred workspace to its enabled declaring output if the name is
+unambiguous there. It keeps the workspace ID and leaves the receiving workspace
+selection unchanged. Occupied workspaces continue through normal evacuation.
+The watcher does not move individual windows, recreate names, or reload the compositor.
 If a name is missing or ambiguous, a source is stale, or the active mode cannot
 be verified, it waits for safe readback. A permanently missing name requires
 operator diagnosis; the watcher logs one blocker per unresolved placement episode

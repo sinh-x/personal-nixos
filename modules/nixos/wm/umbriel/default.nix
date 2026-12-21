@@ -9,13 +9,15 @@ let
   cfg = config.modules.wm.umbriel;
   umbriel = config.programs.umbriel.package;
 
-  # NX-084: the pinned input plus the guarded redundant-declaration retirement
-  # patch. The Home Manager module consumes this exact derivation through
-  # osConfig, so the CLI, the compositor service and the session share one build.
+  # Home Manager takes this same patched build through osConfig, so the CLI,
+  # compositor service and login all use the same derivation.
   patchedUmbriel =
     inputs.umbriel.packages.${pkgs.stdenv.hostPlatform.system}.default.overrideAttrs
       (old: {
-        patches = (old.patches or [ ]) ++ [ ./patches/nx-084-retire-redundant-declaration.patch ];
+        patches = (old.patches or [ ]) ++ [
+          ./patches/nx-084-retire-redundant-declaration.patch
+          ./patches/return-empty-workspace-transfers.patch
+        ];
       });
 
   # Use documented launcher APIs; do not depend on private upstream unit text.
