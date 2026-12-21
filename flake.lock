@@ -2803,13 +2803,12 @@
         "nixpkgs": [
           "nixpkgs"
         ],
-        "piHostNixpkgs": "piHostNixpkgs",
         "piVimMode": "piVimMode",
         "properPiExtensions": "properPiExtensions"
       },
       "locked": {
-        "lastModified": 1797478026,
-        "narHash": "sha256-tDY4jXIrIzc6JJwnBOgybHK9UOMTzmc6VQjBmXl+x+I=",
+        "lastModified": 1797578924,
+        "narHash": "sha256-8m0KjKGGkiX4rng5h5b2RJ4ZuoYlyr3oxhHNds/Re4M=",
         "path": "/home/sinh/git-repos/sinh-x/tools/pa-platform",
         "type": "path"
       },
@@ -2837,22 +2836,6 @@
       "original": {
         "type": "git",
         "url": "file:///home/sinh/git-repos/sinh-x/tools/personal-google-mcp"
-      }
-    },
-    "piHostNixpkgs": {
-      "locked": {
-        "lastModified": 1795234589,
-        "narHash": "sha256-f/VVvxf5RsQgWVhUtefoca5ktVg0DA2bnkMOcmSnozo=",
-        "owner": "NixOS",
-        "repo": "nixpkgs",
-        "rev": "2786a2a72088ecf32aea5b3ec52099e6a7cff78f",
-        "type": "github"
-      },
-      "original": {
-        "owner": "NixOS",
-        "repo": "nixpkgs",
-        "rev": "2786a2a72088ecf32aea5b3ec52099e6a7cff78f",
-        "type": "github"
       }
     },
     "piVimMode": {
