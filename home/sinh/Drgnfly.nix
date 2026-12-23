@@ -15,16 +15,16 @@ let
   };
 
   # Keep Drgnfly's Pi current without moving the shared nixpkgs pin.
-  # Pins from nixpkgs 23bf3288d87fd6d46b0f2ef6e7050b770839f5d6.
+  # Pins from nixpkgs d180e7aa755dc4d8dd2fdaea35b5d4894feb09b8.
   piCodingAgent =
     let
-      version = "1.10.0";
-      npmDepsHash = "sha256-Y9cQ9Ow4hC/nY7fxpDziEPU3BNVZXsWXYHvYQGI7X30=";
+      version = "1.11.0";
+      npmDepsHash = "sha256-ehyKZrAkc15DEhNZhLSx3PkvmBmXBFTxPlAeWEX9iX8=";
       src = pkgs.fetchFromGitHub {
         owner = "earendil-works";
         repo = "pi";
         tag = "v${version}";
-        hash = "sha256-ip/MzyjVi29f2MoYCYYPIN3UpeUmAElD2U7D/h5A6KE=";
+        hash = "sha256-mpYCgSricM4sIPjjlb88CszuQAwZXpFoWERLAKnA3MI=";
       };
     in
     pkgs.pi-coding-agent.overrideAttrs {
@@ -36,7 +36,7 @@ let
       };
       modelData = pkgs.fetchurl {
         url = "https://registry.npmjs.org/@earendil-works/pi-ai/-/pi-ai-${version}.tgz";
-        hash = "sha256-9CBEAIPUAZ6VfrqoytZ9gYc8ZmIy8Ii5vE3UrlWNfBE=";
+        hash = "sha256-sczS9723h+2NfuclXnNUppH5oKYQit28ZjfvdRRT7gE=";
       };
     };
 in

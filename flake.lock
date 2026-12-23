@@ -101,16 +101,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1797627679,
-        "narHash": "sha256-0qjYiq+Pv8doxPmH5+ITSX2uDJVgiQLGg287gXNFBIc=",
+        "lastModified": 1797919299,
+        "narHash": "sha256-ZK2gbumP+IzS89hpOyP199mN4xn9xl4I0gGUuAmgHbw=",
         "owner": "sadjow",
         "repo": "claude-code-nix",
-        "rev": "ebf398901699f0370c91c51baf6a8e460bd3dc62",
+        "rev": "acded5e7ea142955ecd193c1e95738a4b2f96bfd",
         "type": "github"
       },
       "original": {
         "owner": "sadjow",
-        "ref": "v2.1.353",
+        "ref": "v2.1.355",
         "repo": "claude-code-nix",
         "type": "github"
       }
@@ -2807,8 +2807,8 @@
         "properPiExtensions": "properPiExtensions"
       },
       "locked": {
-        "lastModified": 1797578924,
-        "narHash": "sha256-8m0KjKGGkiX4rng5h5b2RJ4ZuoYlyr3oxhHNds/Re4M=",
+        "lastModified": 1797981771,
+        "narHash": "sha256-koyCT8WtaW75d9X18Qx3w1RyZkVV6v7747w9arkJAFc=",
         "path": "/home/sinh/git-repos/sinh-x/tools/pa-platform",
         "type": "path"
       },
