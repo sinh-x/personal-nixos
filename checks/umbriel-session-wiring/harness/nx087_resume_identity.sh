@@ -373,15 +373,36 @@ if debug:
         assert request("fixture", fault="clear")["ok"]
 
 if debug:
+    def session_activity(expected):
+        before = status()
+        assert before["ready"] and before["pending"] and before["status"] == expected
+        # Exercise the placement callback for both deactivation and reactivation.
+        for _ in range(2):
+            assert request("fixture", fault="session-activity")["ok"]
+            assert status() == {**before, "ready": False}
+            time.sleep(.3)
+            assert not status()["ready"]
+        wait(lambda: status()["ready"])
+        msg("config-reload")
+        assert status() == before
+        assert "err" in request("reserve", state=before["state"], name="ext-term", destination=h2)
+        assert members() == baseline
+        record("session-held-" + expected)
+
     old = reserve("ext-term")
+    session_activity("reserved")
     assert request("fixture", fault="fallback")["ok"]
     assert "err" in request("apply", **old)
     assert request("fixture", fault="clear")["ok"]
-    assert status()["pending"] and status()["status"] == "uncertain"
+    session_activity("uncertain")
     assert "err" in request("apply", **old)
     selected("main-term", "main")
+    generation = status()["state"]["generation"]
     output("destroy")
     output("create")
+    after = status()
+    assert not after["pending"] and after["state"]["generation"] >= generation + 2
+    assert "err" in request("apply", **old)
 
 old = reserve("ext-term")
 msg("config-reload")

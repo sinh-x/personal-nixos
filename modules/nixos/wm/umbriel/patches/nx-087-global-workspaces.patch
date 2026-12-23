@@ -32,7 +32,7 @@ diff --git a/tests/harness/nx087_faults.py b/tests/harness/nx087_faults.py
 new file mode 100644
 --- /dev/null
 +++ b/tests/harness/nx087_faults.py
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,76 @@
 +"""Instrument only a private test copy, after recording the unmodified candidate."""
 +from pathlib import Path
 +
@@ -58,6 +58,7 @@ new file mode 100644
 +        ws->rename(alias, ws->index(), true);
 +      };
 +      fixtureFault = req.at("fault").get<std::string>();
++      if (fixtureFault == "session-activity") server.observePlacement(true);
 +      if (fixtureFault == "clear") {
 +        for (auto& [ws, name] : renamed) ws->rename(name, ws->index(), true);
 +        renamed.clear();
@@ -276,7 +277,7 @@ diff --git a/src/server/placement.cpp b/src/server/placement.cpp
 new file mode 100644
 --- /dev/null
 +++ b/src/server/placement.cpp
-@@ -0,0 +1,271 @@
+@@ -0,0 +1,272 @@
 +#include "server/actions.h"
 +#include "config/resolve.h"
 +#include "config/store.h"
@@ -414,7 +415,8 @@ new file mode 100644
 +      if (output->desktopEnabled()) projection[w->name] = {w->width, w->height, w->refresh};
 +    }
 +    auto current = projection.dump();
-+    if (resume || current != placement.projection) {
++    if (resume) placement.changed = uptimeMs();
++    if (current != placement.projection) {
 +      placement.projection = std::move(current);
 +      placement.changed = uptimeMs();
 +      ++placement.generation;
