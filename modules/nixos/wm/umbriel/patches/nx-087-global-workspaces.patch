@@ -1,0 +1,645 @@
+diff --git a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -978,6 +978,7 @@
+   'src/server/syncobj_superseded_release.cpp',
+   'src/server/syncobj_unmap_release.cpp',
+   'src/server/actions.cpp',
++  'src/server/placement.cpp',
+   'src/server/screenshot.cpp',
+   'src/server/screenshot_protocol.cpp',
+   'src/scene/capture_overlay.cpp',
+diff --git a/docs/user/actions.md b/docs/user/actions.md
+--- a/docs/user/actions.md
++++ b/docs/user/actions.md
+@@ -290,6 +290,7 @@
+ | `workspace-swap-active-output-right`                                                      | Swap active workspace windows with the output right        |
+ | `workspace-swap-active-output-up`                                                         | Swap active workspace windows with the output above        |
+ | `workspace-switch <name> [--create] [--pull] \| --index <1-64> [--output <output>]`       | Switch to the selected workspace                           |
++| `workspace-switch-existing <name>` | Select an existing external workspace |
+ | `workspace-toggle-show-desktop`                                                           | Minimize or restore the workspace's floating windows       |
+ 
+ ## Overview
+@@ -314,6 +315,7 @@
+ | `cheatsheet-open`                                     | Show the keybind cheatsheet                            |
+ | `cheatsheet-toggle`                                   | Show or hide the keybind cheatsheet                    |
+ | `config-reload`                                       | Reload the configuration file                          |
++| `consolidate-external` | Move external contents to laptop workspaces |
+ | `cursor-hide`                                         | Hide the cursor until pointer activity                 |
+ | `cursor-show`                                         | Show the cursor and restart its inactivity timeout     |
+ | `dpms-off [<output>]`                                 | Power off one output, or every output when bare        |
+diff --git a/tests/harness/nx087_faults.py b/tests/harness/nx087_faults.py
+new file mode 100644
+--- /dev/null
++++ b/tests/harness/nx087_faults.py
+@@ -0,0 +1,75 @@
++"""Instrument only a private test copy, after recording the unmodified candidate."""
++from pathlib import Path
++
++path = Path("src/server/placement.cpp")
++source = path.read_text()
++assert Path.cwd().is_relative_to("/tmp") and not Path(".git").exists()
++assert "fixtureFault" not in source and Path("build-debug/umbriel").is_file()
++source = source.replace("    using Json", """
++#ifndef UMBRIEL_HARNESS
++#error This instrumented copy requires test IPC
++#endif
++    std::string fixtureFault;
++
++    using Json""")
++source = source.replace('    server.observePlacement();\n    auto& p', '''
++    if (req.at("op") == "fixture") {
++      static std::map<Workspace*, std::string> renamed;
++      static std::shared_ptr<WorkspaceLaunchAnchor> launch;
++      auto& parked = const_cast<std::vector<std::unique_ptr<Workspace>>&>(server.unattachedWorkspaces());
++      auto rename = [&](const char* name, const char* alias) {
++        Workspace* ws = server.findWorkspaceByName(name);
++        renamed.emplace(ws, name);
++        ws->rename(alias, ws->index(), true);
++      };
++      fixtureFault = req.at("fault").get<std::string>();
++      if (fixtureFault == "clear") {
++        for (auto& [ws, name] : renamed) ws->rename(name, ws->index(), true);
++        renamed.clear();
++        launch.reset();
++        server.reattachUnattachedWorkspaces();
++      } else if (fixtureFault == "missing") {
++        rename("ext-code", "test-missing");
++      } else if (fixtureFault == "parked") {
++        auto* ws = server.findWorkspaceByName("ext-code");
++        parked.push_back(ws->group()->detachWorkspace(*ws));
++      } else if (fixtureFault == "ambiguous") {
++        rename("email", "ext-code");
++      } else if (fixtureFault == "pairs") {
++        rename("test-term", "ext-term");
++        rename("test-browser", "ext-browser");
++      } else if (fixtureFault == "one") {
++        rename("test-browser", "ext-browser");
++      } else if (fixtureFault == "launch") {
++        launch = server.findWorkspaceByName("ext-code")->reserveForLaunch();
++      } else if (fixtureFault == "ledger") {
++        Json ledger = Json::object();
++        for (const auto& v : server.views()) {
++          if (!v->mapped()) continue;
++          auto* root = v->placementRoot();
++          auto* pads = server.scratchpadManager();
++          Json children = Json::array();
++          for (auto* child : v->attachments()) children.push_back(child->extForeignIdentifier());
++          ledger[v->extForeignIdentifier()] = {
++            {"root", root->extForeignIdentifier()}, {"children", children},
++            {"pin", root->pinned() ? root->workspace()->group()->output()->wlr()->name : ""},
++            {"pad", pads ? std::string(pads->nameFor(root)) : ""}
++          };
++        }
++        return {{"ok", ledger}};
++      }
++      return {{"ok", true}};
++    }
++    server.observePlacement();
++    auto& p''')
++source = source.replace("(selected->group() == group && group->wouldReplaceFallback())",
++                        '(fixtureFault == "fallback" || (selected->group() == group && group->wouldReplaceFallback()))')
++for condition, fault in [('server.sessionLocked()', 'lock'), ('server.restoringViews()', 'restore'),
++                         ('server.cursor()->grabbedView()', 'moving'),
++                         ('all[i]->displacedWorkspace()', 'displaced')]:
++    assert condition in source
++    source = source.replace(condition, f'(fixtureFault == "{fault}" || {condition})')
++source = source.replace('      if (ledger() != expected ||', '''
++      if (fixtureFault == "interrupt") return fail("incomplete");
++      if (ledger() != expected ||''')
++path.write_text(source)
+diff --git a/tests/harness/clients/pointer_client.cpp b/tests/harness/clients/pointer_client.cpp
+--- a/tests/harness/clients/pointer_client.cpp
++++ b/tests/harness/clients/pointer_client.cpp
+@@ -141,6 +141,7 @@
+   }
+ 
+   uint32_t modifierMask(const VirtualKeyboard& keyboard, const std::string& name) {
++    if (name == "logo+ctrl") return modifierMask(keyboard, "logo") | modifierMask(keyboard, "ctrl");
+     const char* xkbName = nullptr;
+     if (name == "shift") {
+       xkbName = XKB_MOD_NAME_SHIFT;
+diff --git a/src/config/keybind_parse.cpp b/src/config/keybind_parse.cpp
+--- a/src/config/keybind_parse.cpp
++++ b/src/config/keybind_parse.cpp
+@@ -409,6 +409,7 @@
+         {"column-toggle-tabbed", "", "Tab the rows around the focused window, or stack its tabs",
+          KeybindAction::ColumnToggleTabbed},
+         {"config-reload", "", "Reload the configuration file", KeybindAction::ConfigReload},
++        {"consolidate-external", "", "Move external contents to laptop workspaces", KeybindAction::ConsolidateExternal},
+         {"cursor-hide", "", "Hide the cursor until pointer activity", KeybindAction::CursorHide},
+         {"cursor-show", "", "Show the cursor and restart its inactivity timeout", KeybindAction::CursorShow},
+         {"dpms-off", "[<output>]", "Power off one output, or every output when bare", KeybindAction::DpmsOff,
+@@ -716,6 +717,8 @@
+          KeybindAction::WorkspaceSwapActiveOutputUp},
+         {"workspace-switch", "<name> [--create] [--pull] | --index <1-64> [--output <output>]",
+          "Switch to the selected workspace", KeybindAction::WorkspaceSwitch, ActionArgKind::WorkspaceSwitch},
++        {"workspace-switch-existing", "<name>", "Select an existing external workspace",
++         KeybindAction::WorkspaceSwitchExisting, ActionArgKind::Workspace},
+         {"workspace-toggle-show-desktop", "", "Minimize or restore the workspace's floating windows",
+          KeybindAction::WorkspaceToggleShowDesktop},
+         {"zoom-in", "", "Magnify the output under the pointer one step", KeybindAction::ZoomIn},
+@@ -1040,7 +1043,7 @@
+       case ActionArgKind::WorkspaceDestination: {
+         const auto split = splitActionWords(words, actionAllowedFlags(spec.argKind));
+         auto workspace = split ? parseWorkspaceSelector(*split) : std::nullopt;
+-        if (!workspace) {
++        if (!workspace || (spec.action == KeybindAction::WorkspaceSwitchExisting && !externalSelector(*workspace))) {
+           return std::nullopt;
+         }
+         return std::move(*workspace);
+diff --git a/src/config/keybind_parse.h b/src/config/keybind_parse.h
+--- a/src/config/keybind_parse.h
++++ b/src/config/keybind_parse.h
+@@ -237,6 +237,8 @@
+     ScreenshotAll,
+     ScreenshotWindow,
+     ScreenshotRegion,
++    WorkspaceSwitchExisting,
++    ConsolidateExternal,
+     Count,
+   };
+ 
+@@ -304,6 +306,12 @@
+     std::string output; // empty = the focused output
+     bool operator==(const OutputArg&) const = default;
+   };
++  inline bool externalSelector(const WorkspaceArg& arg) {
++    const auto* name = std::get_if<WorkspaceName>(&arg.reference);
++    return name && (name->value == "ext-term" || name->value == "ext-browser" || name->value == "ext-code")
++        && !arg.create && !arg.pull && arg.output.empty();
++  }
++
+   struct WorkspaceMoveToOutputArg {
+     std::string destination;
+     std::optional<WorkspaceArg> workspace; // absent = the active workspace
+diff --git a/src/output/output.cpp b/src/output/output.cpp
+--- a/src/output/output.cpp
++++ b/src/output/output.cpp
+@@ -2790,6 +2790,7 @@
+       return;
+     }
+     if ((event->state->committed & (WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_ENABLED)) != 0) {
++      m_server->observePlacement();
+       markDirty(Dirty::LayerArrange | Dirty::Banner | Dirty::Backdrop);
+       m_gammaDirty = true;
+       m_vrrTransition.reset();
+diff --git a/src/server/action_request.cpp b/src/server/action_request.cpp
+--- a/src/server/action_request.cpp
++++ b/src/server/action_request.cpp
+@@ -290,6 +290,10 @@
+       }
+       case ActionArgKind::Workspace: {
+         auto workspace = fields.only({"workspace", "output"}) ? workspacePayload(fields) : std::nullopt;
++        if (workspace && spec.action == KeybindAction::WorkspaceSwitchExisting && !externalSelector(*workspace)) {
++          fields.fail("expected one external name");
++          return std::nullopt;
++        }
+         return workspace ? std::make_optional<KeybindPayload>(std::move(*workspace)) : std::nullopt;
+       }
+       case ActionArgKind::WorkspaceSwitch: {
+diff --git a/src/server/actions.cpp b/src/server/actions.cpp
+--- a/src/server/actions.cpp
++++ b/src/server/actions.cpp
+@@ -248,7 +248,7 @@
+ 
+   } // namespace
+ 
+-  void moveViewToWorkspace(Server& server, View& view, Workspace& target, bool follow) {
++  void moveViewToWorkspace(Server& server, View& view, Workspace& target, bool follow, bool refocus) {
+     Workspace* source = view.workspace();
+     const bool workspaceChanged = source != &target;
+     ScratchpadManager* scratchpad = server.scratchpadManager();
+@@ -302,7 +302,7 @@
+       // Detaching the view already handed the source workspace's focus to a replacement, so the seat only follows
+       // that replacement; a source left empty clears the keyboard focus, the way an empty workspace does elsewhere.
+       // The cursor deliberately stays put: nothing travelled with the window.
+-      if (workspaceChanged) {
++      if (workspaceChanged && refocus) {
+         server.refocus(sourceOutput);
+       }
+       return;
+@@ -312,7 +312,7 @@
+       view.restoreFloatingPosition();
+     }
+     server.focusView(&view, FocusReason::Directional);
+-    if (workspaceChanged) {
++    if (workspaceChanged && refocus) {
+       finishWorkspaceTransfer(server, view);
+     }
+   }
+@@ -2722,6 +2722,8 @@
+         &actionScreenshot,
+         &actionScreenshot,
+         &actionScreenshot,
++        &selectExternal,
++        &consolidateExternal,
+     };
+ 
+     consteval bool everyActionHasHandler() {
+diff --git a/src/server/actions.h b/src/server/actions.h
+--- a/src/server/actions.h
++++ b/src/server/actions.h
+@@ -9,6 +9,9 @@
+   class Server;
+   class View;
+   class Workspace;
++
++  bool selectExternal(Server&, const Keybind&, std::string*);
++  bool consolidateExternal(Server&, const Keybind&, std::string*);
+ 
+   // One action's behaviour. Returns whether the action was consumed; a message
+   // written to `error` (when non-null) is surfaced by the IPC `msg` command.
+@@ -25,6 +28,6 @@
+   // Move `view` to `target` (possibly on another output), activate the target workspace, and focus the view. Floats
+   // land proportionally via their remembered usable-area fraction. With `follow` clear the window lands on `target`
+   // while the seat stays on the source workspace and the cursor stays where it was.
+-  void moveViewToWorkspace(Server& server, View& view, Workspace& target, bool follow = true);
++  void moveViewToWorkspace(Server& server, View& view, Workspace& target, bool follow = true, bool refocus = true);
+ 
+ } // namespace umbriel
+diff --git a/src/server/ipc.cpp b/src/server/ipc.cpp
+--- a/src/server/ipc.cpp
++++ b/src/server/ipc.cpp
+@@ -683,6 +683,10 @@
+     if (cmd == "action") {
+       return IpcCommands::action(*m_server, req).dump();
+     }
++    if (cmd == "workspace-placement") {
++      extern nlohmann::json placementRequest(Server&, const nlohmann::json&);
++      return placementRequest(*m_server, req).dump();
++    }
+     if (cmd == "output-preview") {
+       return m_outputPreview.start(req).dump();
+     }
+diff --git a/src/server/placement.cpp b/src/server/placement.cpp
+new file mode 100644
+--- /dev/null
++++ b/src/server/placement.cpp
+@@ -0,0 +1,271 @@
++#include "server/actions.h"
++#include "config/resolve.h"
++#include "config/store.h"
++#include "server/server.h"
++#include "server/focus.h"
++#include "input/cursor.h"
++#include "input/seat.h"
++#include "output/output.h"
++#include "output/frame_schedule.h"
++#include "workspace/scratchpad.h"
++#include "workspace/workspace.h"
++#include "view/view.h"
++#include "wlr.h"
++
++#include <algorithm>
++#include <array>
++#include <format>
++#include <map>
++#include <nlohmann/json.hpp>
++#include <random>
++
++namespace umbriel {
++  namespace {
++    using Json = nlohmann::json;
++    constexpr std::array names{"main-term", "main-browser", "main-code", "chat", "email",
++                               "ext-term", "ext-browser", "ext-code"};
++    using Inventory = std::array<Workspace*, names.size()>;
++
++    Workspace* unique(Server& server, std::string_view name) {
++      Workspace* match = nullptr;
++      for (const auto& ws : server.unattachedWorkspaces()) {
++        if (ws->named() && ws->name() == name) return nullptr;
++      }
++      for (const auto& output : server.outputs()) {
++        auto* group = output->workspaceGroup();
++        if (!group) continue;
++        for (size_t i = 0; i < group->workspaceCount(); ++i) {
++          auto* ws = group->workspaceAt(i);
++          if (!ws->named() || ws->name() != name) continue;
++          if (match || !output->desktopEnabled() || !output->wlr()->enabled || ws->group() != group) return nullptr;
++          match = ws;
++        }
++      }
++      return match;
++    }
++
++    bool inventory(Server& server, Inventory& all) {
++      for (size_t i = 0; i < names.size(); ++i) {
++        auto* ws = all[i] = unique(server, names[i]);
++        if (!ws || !ws->persistent() || ws->origin() != WorkspaceOrigin::Declared
++            || ws->homeOutput().empty() || ws->homeOutput() != all[0]->homeOutput()) return false;
++      }
++      return true;
++    }
++
++    void follow(Server& server, Output& output) {
++      const auto area = output.usableArea();
++      server.cursor()->warpToPreservingFocus(area.x + area.width / 2.0, area.y + area.height / 2.0);
++    }
++
++    bool ready(Server& server, const Inventory& all) {
++      if (server.sessionLocked() || !outputFrameAllowed(server.stopping(), server.session())
++          || server.cursor()->grabbedView() || server.restoringViews()
++          || server.uptimeMs() - server.placement.changed < 500) return false;
++      for (const auto& output : server.outputs()) {
++        const auto* w = output->wlr();
++        if (output->desktopEnabled() && (!w->enabled || !output->workspaceGroup() || w->width <= 0 || w->height <= 0)) return false;
++      }
++      return std::ranges::none_of(all, [](Workspace* ws) { return ws->launchReserved(); });
++    }
++
++    // Snapshot the actual keyboard owner at dispatch, including an empty selection.
++    bool transfer(Server& server, Workspace& ws, Output& dest) {
++      auto* group = dest.workspaceGroup();
++      auto* client = seatFocusedWindow(server);
++      auto* selected = client ? client->workspace() : activeWorkspace(server);
++      if (!selected || !selected->active() || !group || group == ws.group() || !group->hasCapacity()
++          || (!client && server.seat()->wlr()->keyboard_state.focused_surface)
++          || (client && (client->pinned() || focusedScratchpadWindow(server)))
++          || (selected->group() == group && group->wouldReplaceFallback())) return false;
++      const bool moving = selected == &ws;
++      if (!ws.group()->transferTo(ws, *group, nullptr, true, moving)) return false;
++      if (moving) {
++        server.recordFocusedWorkspace(&ws);
++        server.refocus(&dest);
++        follow(server, dest);
++      }
++      return ws.group() == group && selected->active() && seatFocusedWindow(server) == client
++          && (client ? server.focusedOutput() == selected->group()->output() : activeWorkspace(server) == selected);
++    }
++
++    std::string nonce() {
++      std::random_device random;
++      return std::format("{:08x}{:08x}{:08x}{:08x}", random(), random(), random(), random());
++    }
++  }
++
++  bool selectExternal(Server& server, const Keybind& bind, std::string*) {
++    const auto* arg = payloadIf<WorkspaceArg>(bind);
++    if (!arg || !externalSelector(*arg)) return false;
++    if (auto* ws = unique(server, std::get<WorkspaceName>(arg->reference).value)) {
++      auto* output = ws->group()->output();
++      const bool cross = output->wlr() != server.preferredOutput();
++      ws->group()->select(ws, false);
++      if (cross) follow(server, *output);
++    }
++    return true;
++  }
++
++  bool Server::returnManaged(Workspace& ws, Output& home) {
++    if (std::ranges::find(names, ws.name()) == names.end()) return false;
++    // Other configurations retain the normal displaced-workspace semantics.
++    for (auto name : names) {
++      auto decl = findDeclaredWorkspace(config(), name);
++      if (!decl || !decl->persistent || decl->homeOutput.empty() || decl->homeOutput != ws.homeOutput()) return false;
++    }
++    Inventory all{};
++    if (!inventory(*this, all)) return true;
++    // restoreDisplacedViews runs later. Its saved pre-unplug active slot
++    // must not replace the prevailing selection when that selection follows.
++    if (auto* selected = seatFocusedWindow(*this) ? seatFocusedWindow(*this)->workspace() : activeWorkspace(*this);
++        selected == &ws || (selected && selected->group() == home.workspaceGroup())) {
++      std::erase_if(m_displacedWorkspaceSelections, [&](const auto& saved) {
++        return saved.outputName == home.wlr()->name;
++      });
++    }
++    if (!transfer(*this, ws, home)) wlr_log(WLR_INFO, "Managed return held or uncertain");
++    return true;
++  }
++
++  void Server::observePlacement(bool resume) {
++    Json projection = Json::object();
++    for (const auto& output : outputs()) {
++      const auto* w = output->wlr();
++      if (output->desktopEnabled()) projection[w->name] = {w->width, w->height, w->refresh};
++    }
++    auto current = projection.dump();
++    if (resume || current != placement.projection) {
++      placement.projection = std::move(current);
++      placement.changed = uptimeMs();
++      ++placement.generation;
++      placement.token.clear();
++      placement.reservation.clear();
++      placement.status = "idle";
++    }
++  }
++
++  bool consolidateExternal(Server& server, const Keybind&, std::string* error) {
++    server.observePlacement();
++    Inventory all{};
++    auto fail = [&](const char* reason) {
++      if (error) *error = reason;
++      wlr_log(WLR_INFO, "Consolidation %s", reason);
++      return false;
++    };
++    if (!inventory(server, all) || !ready(server, all)
++        || Json::parse(server.placement.projection).size() != 1) return fail("refused");
++    for (auto* ws : all) {
++      if (ws->homeOutput() != ws->group()->output()->wlr()->name) return fail("refused");
++    }
++    for (size_t i = 0; i < 3; ++i) {
++      if (all[i]->displacedWorkspace() || all[i]->displacedFrom()) return fail("refused");
++    }
++
++    struct Member {
++      View* root;
++      Workspace* workspace;
++      bool pinned, floating, minimized;
++      std::string scratch;
++      std::vector<View*> children;
++      bool operator==(const Member&) const = default;
++    };
++    auto ledger = [&] {
++      std::map<View*, Member> result;
++      auto* pads = server.scratchpadManager();
++      for (const auto& v : server.views()) {
++        if (!v->mapped()) continue;
++        auto* root = v->placementRoot();
++        auto children = v->attachments();
++        result[v.get()] = {root, v->workspace(), v->pinned(), v->floating(), v->minimized(),
++                           pads ? std::string(pads->nameFor(root)) : "",
++                           {children.begin(), children.end()}};
++      }
++      return result;
++    };
++    auto expected = ledger();
++    std::vector<std::pair<View*, Workspace*>> moves;
++    for (const auto& [v, m] : expected) {
++      if (!expected.contains(m.root)) return fail("refused");
++      if (v != m.root || m.pinned || !m.scratch.empty()) continue;
++      for (size_t i = 0; i < 3; ++i) {
++        if (m.workspace == all[i + 5]) moves.emplace_back(v, all[i]);
++      }
++    }
++    auto* selected = activeWorkspace(server);
++    auto* focused = seatFocusedWindow(server);
++    bool movedFocus = false;
++    for (const auto& [v, target] : moves) {
++      if (ledger() != expected) return fail("incomplete");
++      if (focused && focused->placementRoot() == v) movedFocus = true;
++      for (auto& [member, m] : expected) {
++        if (m.root == v) m.workspace = target;
++      }
++      moveViewToWorkspace(server, *v, *target, false, false);
++      if (focused && focused->placementRoot() == v) server.clearKeyboardFocus();
++      if (ledger() != expected || v->displacedHome() || activeWorkspace(server) != selected)
++        return fail("incomplete");
++    }
++    if ((movedFocus ? nullptr : focused) != seatFocusedWindow(server)) return fail("incomplete");
++    if (moves.empty()) wlr_log(WLR_INFO, "Consolidation already empty");
++    else wlr_log(WLR_INFO, "Consolidation moved %zu", moves.size());
++    return true;
++  }
++
++  Json placementRequest(Server& server, const Json& req) {
++    const Json refused = {{"err", "placement refused"}};
++    if (!req.contains("version") || !req.at("version").is_number_unsigned() || req.at("version") != 1
++        || !req.contains("op")) return refused;
++    server.observePlacement();
++    auto& p = server.placement;
++    if (p.session.empty()) p.session = nonce();
++    Inventory all{};
++    bool valid = inventory(server, all);
++    Json bindings = Json::object();
++    if (valid) {
++      for (auto* ws : all) bindings[ws->name()] = {ws->id(), ws->group()->output()->wlr()->name};
++    }
++    Json state = {{"session", p.session}, {"generation", p.generation},
++                  {"projection", Json::parse(p.projection)}, {"bindings", bindings}};
++    // Only a complete observation can retire a hold. Never expose the capability on status.
++    if (valid && !p.reservation.empty() && Json::parse(p.reservation).at("bindings").at(p.name) != bindings.at(p.name)) {
++      p.reservation.clear();
++      p.token.clear();
++      if (p.status != "applied") p.status = "idle";
++    }
++    const bool settled = valid && ready(server, all);
++    if (req.at("op") == "status" && req.size() == 3) {
++      return {{"ok", {{"version", 1}, {"state", state}, {"ready", settled}, {"status", p.status},
++                      {"attempt", p.attempt}, {"pending", !p.reservation.empty()}}}};
++    }
++    if (req.at("op") == "reserve" && req.size() == 6 && settled && p.reservation.empty()
++        && req.contains("state") && req.at("state").dump() == state.dump()
++        && req.contains("name") && req.at("name").is_string()
++        && req.contains("destination") && req.at("destination").is_string()) {
++      auto name = req.at("name").get<std::string>();
++      auto dest = req.at("destination").get<std::string>();
++      if (!bindings.contains(name) || bindings.at(name)[1] == dest || !state.at("projection").contains(dest))
++        return refused;
++      p.name = name;
++      p.destination = dest;
++      p.reservation = state.dump();
++      p.token = nonce();
++      p.status = "reserved";
++      return {{"ok", {{"version", 1}, {"attempt", ++p.attempt}, {"token", p.token}}}};
++    }
++    if (req.at("op") != "apply" || req.size() != 5 || p.token.empty() || !req.contains("token")
++        || req.at("token") != p.token || !req.contains("session") || req.at("session") != p.session) return refused;
++    p.token.clear();
++    p.status = "uncertain";
++    if (!settled || p.reservation != state.dump()) return refused;
++    for (const auto& output : server.outputs()) {
++      if (output->wlr()->enabled && output->wlr()->name == p.destination) {
++        auto* ws = unique(server, p.name);
++        if (!ws || !transfer(server, *ws, *output)) return refused;
++        p.status = "applied";
++        return {{"ok", {{"version", 1}, {"attempt", p.attempt}, {"id", ws->id()}, {"destination", p.destination}}}};
++      }
++    }
++    return refused;
++  }
++} // namespace umbriel
+diff --git a/src/server/server.cpp b/src/server/server.cpp
+--- a/src/server/server.cpp
++++ b/src/server/server.cpp
+@@ -336,6 +336,7 @@
+   void Server::onSessionActive(wl_listener* listener, void* /*data*/) {
+     Server* self;
+     self = wl_container_of(listener, self, m_sessionActive);
++    self->observePlacement(true);
+     self->updateDrmLeaseState();
+     if (!self->m_session->active) {
+       self->m_screenshots.cancel();
+diff --git a/src/server/server.h b/src/server/server.h
+--- a/src/server/server.h
++++ b/src/server/server.h
+@@ -283,6 +283,13 @@
+     uint64_t uptimeMs() const;
+     SessionLock* sessionLock() const { return m_sessionLock.get(); }
+     ConnectorHdrState& connectorHdrState() { return m_connectorHdrState; }
++    bool restoringViews() const { return m_displacedRestoreIdle != nullptr; }
++    void observePlacement(bool resume = false);
++    bool returnManaged(Workspace& ws, Output& home);
++    struct Placement {
++      std::string session, projection, reservation, token, name, destination, status = "idle";
++      uint64_t generation = 0, changed = 0, attempt = 0;
++    } placement;
+     bool sessionLocked() const { return m_sessionLocked; }
+     const std::string& activeSubmap() const {
+       static const std::string empty;
+diff --git a/src/server/server_events.cpp b/src/server/server_events.cpp
+--- a/src/server/server_events.cpp
++++ b/src/server/server_events.cpp
+@@ -909,6 +909,7 @@
+       m_ipc->cancelOutputPreview();
+     }
+     m_outputs.push_back(std::make_unique<Output>(*this, output));
++    observePlacement();
+     reconcileDeclaredWorkspaces();
+     scheduleDisplacedViewRestore();
+     markDirty(Dirty::Backdrop | Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
+diff --git a/src/server/server_outputs.cpp b/src/server/server_outputs.cpp
+--- a/src/server/server_outputs.cpp
++++ b/src/server/server_outputs.cpp
+@@ -433,7 +433,9 @@
+           && ws->group() != nullptr
+           && home->workspaceGroup() != nullptr
+           && ws->group() != home->workspaceGroup()) {
+-        ws->group()->transferTo(*ws, *home->workspaceGroup(), nullptr, true, false);
++        if (!returnManaged(*ws, *home)) {
++          ws->group()->transferTo(*ws, *home->workspaceGroup(), nullptr, true, false);
++        }
+       }
+     }
+ 
+@@ -742,6 +744,7 @@
+       m_sessionLock->forgetOutput(output->wlr());
+     }
+     std::erase_if(m_outputs, [output](const std::unique_ptr<Output>& entry) { return entry.get() == output; });
++    observePlacement();
+     if (!m_stopping && m_ipc) {
+       m_ipc->cancelOutputPreview();
+     }
+diff --git a/src/workspace/workspace.h b/src/workspace/workspace.h
+--- a/src/workspace/workspace.h
++++ b/src/workspace/workspace.h
+@@ -601,7 +601,8 @@
+     WorkspaceAxis workspaceAxis() const { return m_workspaceAxis; }
+ 
+     void activate(Workspace* workspace, bool animate = true);
+-    void select(Workspace* workspace);
++    void select(Workspace* workspace, bool toggle = true);
++    bool wouldReplaceFallback() const { return replacesFallback(); }
+     void deactivate(Workspace* workspace);
+     // Dynamic groups reuse their highest empty anonymous workspace before appending. Static groups reject protocol
+     // create requests because their configured inventory is exact.
+diff --git a/src/workspace/workspace_group.cpp b/src/workspace/workspace_group.cpp
+--- a/src/workspace/workspace_group.cpp
++++ b/src/workspace/workspace_group.cpp
+@@ -1132,7 +1132,7 @@
+     slideSettle(sign);
+   }
+ 
+-  void WorkspaceGroup::select(Workspace* workspace) {
++  void WorkspaceGroup::select(Workspace* workspace, bool toggle) {
+     if (workspace == nullptr || workspace->group() != this) {
+       return;
+     }
+@@ -1142,7 +1142,7 @@
+     // workspace another output already shows just brings focus there. The way back stays on this output: the
+     // session-wide last workspace counts only when it is here, so it can never switch another output's workspace.
+     if (m_active == workspace
+-        && config().workspaces.backAndForth
++        && toggle && config().workspaces.backAndForth
+         && m_output != nullptr
+         && m_output == m_server->outputFromWlr(m_server->preferredOutput())) {
+       Workspace* last = m_server->lastFocusedWorkspace();
