@@ -49,18 +49,66 @@ diff --git a/src/server/server_events.cpp b/src/server/server_events.cpp
      const auto rememberWorkspace = [this](Workspace* workspace, Output* output, bool tiledOnly) {
        std::shared_ptr<const DisplacedWorkspace> origin = workspace->displacedWorkspace();
        if (!origin) {
+@@ -3587,7 +3628,14 @@ namespace umbriel {
+       }
+       workspace->markArrange(false);
+     }
++    // Wait until evacuation, window destruction and any native restore
++    // have finished before deciding that a transferred name has no owner.
++    for (const auto& output : m_outputs) {
++      if (output->desktopEnabled() && output->wlr()->enabled && output->workspaceGroup() != nullptr) {
++        output->workspaceGroup()->recoverMissingTransfers();
++      }
++    }
+     if (restored > 0 || workspaceSelectionRestored) {
+       scheduleIpcWindowsEvent();
+     }
+   }
 diff --git a/src/workspace/workspace.cpp b/src/workspace/workspace.cpp
 --- a/src/workspace/workspace.cpp
 +++ b/src/workspace/workspace.cpp
-@@ -3936,4 +3936,6 @@ namespace umbriel {
+@@ -3936,4 +3936,39 @@ namespace umbriel {
 -  bool WorkspaceGroup::transferTo(Workspace& source, WorkspaceGroup& destination, std::string* error) {
++  void WorkspaceGroup::recoverMissingTransfers() {
++    if (!m_dynamic || m_transferredNames.empty()) {
++      return;
++    }
++    const auto missing = [this](const std::string& name) {
++      if ((name != "ext-term" && name != "ext-browser" && name != "ext-code") || !declaresName(name)) {
++        return false;
++      }
++      for (const auto& output : m_server->outputs()) {
++        const WorkspaceGroup* group = output->workspaceGroup();
++        if (group == nullptr) {
++          continue;
++        }
++        if ((group != this && group->declaresName(name))
++            || std::ranges::any_of(group->storedWorkspaces(), [&name](const Workspace* candidate) {
++                 return candidate->named() && candidate->name() == name;
++               })) {
++          return false;
++        }
++      }
++      return std::ranges::none_of(m_server->registry().all(), [&name](const auto& view) {
++        const auto& home = view->displacedHome();
++        return home && home->workspaceNamed && home->workspaceName == name;
++      });
++    };
++    // Only release transfer suppression. Normal declaration reconciliation
++    // owns allocation, limits and layout, including after a deferred slide.
++    if (std::erase_if(m_transferredNames, missing) != 0) {
++      reconcileDynamic();
++      m_server->scheduleIpcWorkspacesEvent();
++    }
++  }
++
 +  bool WorkspaceGroup::transferTo(
 +      Workspace& source, WorkspaceGroup& destination, std::string* error, bool activateDestination
 +  ) {
      const auto reject = [error](const char* message) {
        if (error != nullptr) {
          *error = message;
-@@ -3987,12 +3989,14 @@ namespace umbriel {
+@@ -3987,12 +4022,14 @@ namespace umbriel {
      destination.m_workspaces.insert(
          destination.m_workspaces.begin() + static_cast<std::ptrdiff_t>(destinationIndex), std::move(moving)
      );
@@ -80,7 +128,7 @@ diff --git a/src/workspace/workspace.cpp b/src/workspace/workspace.cpp
      refreshWorkspaceMetadata();
      destination.refreshWorkspaceMetadata();
      reconcileDynamic();
-@@ -4008,7 +4012,9 @@ namespace umbriel {
+@@ -4008,7 +4046,9 @@ namespace umbriel {
          overview->onViewWorkspaceChanged(view);
        }
      }
@@ -94,8 +142,9 @@ diff --git a/src/workspace/workspace.cpp b/src/workspace/workspace.cpp
 diff --git a/src/workspace/workspace.h b/src/workspace/workspace.h
 --- a/src/workspace/workspace.h
 +++ b/src/workspace/workspace.h
-@@ -467,7 +467,9 @@ namespace umbriel {
+@@ -467,7 +467,10 @@ namespace umbriel {
      Workspace* createWorkspace(const char* name);
++    void recoverMissingTransfers();
      // Move the workspace object after the destination's active member, retaining its identity, layout, and views.
 -    bool transferTo(Workspace& source, WorkspaceGroup& destination, std::string* error);
 +    bool transferTo(

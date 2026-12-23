@@ -148,6 +148,10 @@ When an external output is removed or disabled, the patched compositor returns a
 empty transferred workspace to its enabled declaring output if the name is
 unambiguous there. It keeps the workspace ID and leaves the receiving workspace
 selection unchanged. Occupied workspaces continue through normal evacuation.
+If the last window closes while disconnected, Umbriel may restore an empty
+`ext-*` declaration with a new ID. It waits for native restoration to finish
+and requires a single declaring group, no stored copy and no pending displaced
+window for that name.
 The watcher does not move individual windows, recreate names, or reload the compositor.
 If a name is missing or ambiguous, a source is stale, or the active mode cannot
 be verified, it waits for safe readback. A permanently missing name requires

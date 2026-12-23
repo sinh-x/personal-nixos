@@ -66,9 +66,21 @@ its name, if no other enabled output already has that name. It does not select t
 workspace on the destination. Occupied workspaces and the duplicate-retirement IPC
 retain their existing behavior.
 
+A populated transfer uses a temporary workspace during evacuation. Closing its
+last window can remove that workspace while the original declaration remains
+suppressed by the transfer. After native window restoration runs at idle, an
+enabled dynamic group may release that suppression for `ext-term`, `ext-browser`
+or `ext-code` if it alone declares the name, no stored workspace (including
+reservations) owns it, and no displaced window still needs it. The ordinary
+dynamic inventory code then provides the declaration. The watcher can move it
+on the next placement pass. Keep these names aligned with `RECOVERABLE` in
+`modules/home/wm/umbriel/ipc.py`.
+
 `checks/umbriel-session-wiring/empty-transfer.sh` checks identity, destination
 selection, and name uniqueness across removal/reconnect and disable/re-enable, with
-an existing same-name collision on another output. Run it from the repository root
+an existing same-name collision on another output. It also checks a live window
+through reconnect, then closes it while disconnected and verifies that the
+declaration returns and can move again. Run with `foot` and `jq` on PATH from the repository root
 on a machine with a DRM render device (the sandboxed Nix check has none):
 
 ```sh
