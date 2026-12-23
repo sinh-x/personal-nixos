@@ -63,6 +63,7 @@ let
     "Mod+Ctrl+BracketRight" = "window-consume-or-expel-right";
     "Mod+Tab" = command "tab next";
     "Mod+Shift+Tab" = command "tab previous";
+    "Mod+Ctrl+Home" = "consolidate-external";
     "Ctrl+Alt+Up" = "workspace-previous";
     "Ctrl+Alt+Down" = "workspace-next";
     "Ctrl+Alt+Shift+Up" = "column-move-to-workspace-previous";
@@ -121,7 +122,7 @@ let
           name = "Mod+${toString index}";
           # Names are unique across outputs; native lookup follows moved workspaces
           # without spawning a shell/Python helper or waiting for its routing lock.
-          value = "workspace-switch ${name}";
+          value = if index < 6 then "workspace-switch ${name}" else "workspace-switch-existing ${name}";
         }
         {
           name = "Mod+Shift+${toString index}";
@@ -147,9 +148,16 @@ lib.mapAttrsToList (source: action: {
   binding = {
     inherit action;
   }
-  // lib.optionalAttrs (lib.hasPrefix "workspace-switch " action || source == "Mod+Shift+E") {
-    repeat = false;
-  }
+  //
+    lib.optionalAttrs
+      (
+        lib.hasPrefix "workspace-switch" action
+        || action == "consolidate-external"
+        || source == "Mod+Shift+E"
+      )
+      {
+        repeat = false;
+      }
   // lib.optionalAttrs (lib.hasPrefix "XF86" source) { allow_when_locked = true; }
   // lib.optionalAttrs (lib.hasInfix "Scroll" source) { cooldown_ms = 150; };
 }) actions

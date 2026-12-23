@@ -60,7 +60,9 @@ In the file drawer: type to search; use `Up` / `Down` to select, `Enter` to open
 
 | Keys | Action |
 | --- | --- |
-| `Super+1–8` | Switch directly to a named desktop workspace |
+| `Super+1–5` | Switch directly to the corresponding main workspace |
+| `Super+6–8` | Follow an existing external workspace on either screen, even when empty. Missing or ambiguous targets do nothing. |
+| `Super+Ctrl+Home` | With only the laptop display enabled and stable, permanently move the contents of each external workspace to its matching main workspace. Reconnecting leaves moved windows there. |
 | `Super+Shift+1–8` | Move the focused column to a named workspace |
 | `Ctrl+Alt+Up`, `Ctrl+Alt+Down` | Previous or next workspace |
 | `Ctrl+Alt+Shift+Up`, `Ctrl+Alt+Shift+Down` | Move the column to the previous or next workspace |

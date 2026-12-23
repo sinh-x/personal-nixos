@@ -96,7 +96,7 @@ in
     programs = {
       umbriel = {
         enable = true;
-        # One patched build (NX-084) shared with the NixOS session and service.
+        # One patched build (NX-087) shared with the NixOS session and service.
         inherit (osConfig.programs.umbriel) package;
         inherit (desktop) settings;
       };

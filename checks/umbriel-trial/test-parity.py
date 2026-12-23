@@ -19,15 +19,16 @@ assert len(source) == len(set(source)) == 112, (len(source), len(set(source)))
 records = manifest["bindings"]
 drawer_chord = "Mod+Shift+E"
 assert drawer_chord not in source
-assert len(records) == 113
-assert {entry["source"] for entry in records} == set(source) | {drawer_chord}
+assert len(records) == 114
+assert {entry["source"] for entry in records} == set(source) | {drawer_chord, "Mod+Ctrl+Home"}
 by_target = {}
 for entry in records:
     target = entry["target"]
     if target in by_target:
         assert entry["binding"] == by_target[target]["binding"], "alias has inconsistent semantics"
     by_target[target] = entry
-assert len(by_target) == 111
+assert len(by_target) == 112
+assert config["keybinds"]["Mod+Ctrl+Home"] == {"action": "consolidate-external", "repeat": False}
 assert set(config["keybinds"]) == set(by_target)
 assert config["general"]["mod_key"] == "Super"
 drawer = config["keybinds"][drawer_chord]
@@ -50,7 +51,8 @@ for target in ("Mod+WheelUp", "Mod+WheelDown", "Mod+Shift+WheelUp", "Mod+Shift+W
 numbered_names = ("main-term", "main-browser", "main-code", "chat", "email", "ext-term", "ext-browser", "ext-code")
 for index, name in enumerate(numbered_names, 1):
     target = f"Mod+{index}"
-    expected = {"action": f"workspace-switch {name}", "repeat": False}
+    action = "workspace-switch" if index <= 5 else "workspace-switch-existing"
+    expected = {"action": f"{action} {name}", "repeat": False}
     assert config["keybinds"][target] == expected, target
     assert by_target[target]["binding"] == expected, target
     shifted = f"Mod+Shift+{index}"
@@ -100,7 +102,13 @@ assert chat_rule["default_fullscreen"] is False
 expected_names = {"main-term", "main-browser", "main-code", "chat", "email", "ext-term", "ext-browser", "ext-code"}
 assert len(config["workspace"]) == 8
 assert {entry["name"] for entry in config["workspace"]} == expected_names
-assert {entry["output"] for entry in config["workspace"]} == {"eDP-1"}
+assert config["workspace"] == [dict(name=name, home_output="eDP-1", persistent=True) for name in numbered_names]
+assert {name: (o["mode"], o["scale"], o["position"]) for name, o in config["output"].items()} == {
+    "ASUSTek COMPUTER INC PA248QV L8LMQS149577": ("1920x1200@59.950", 1, [0, 0]),
+    "MaxCom Technical Inc MEITIANHAO 0x20230808": ("2560x1600@143.992", 1, [4992, 0]),
+    "MaxCom Technical Inc 0x1B1A 0x20230808": ("2560x1600@59.995", 1, [4992, 0]),
+    "LG Display 0x06AA Unknown": ("3840x2400@60.000", 1.25, [1920, 0]),
+}
 for name, body in re.findall(r'output "([^"]+)"\s*\{([^}]+)\}', template):
     output = config["output"][name]
     assert output["mode"] == re.search(r'mode "([^"]+)"', body)[1]

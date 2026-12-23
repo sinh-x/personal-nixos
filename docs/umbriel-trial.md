@@ -79,8 +79,8 @@ that would shadow explicitly rendered helpers; other hosts keep their old source
 The global Home Manager session target is not changed. Operator UI overrides or independently started
 services can still conflict and must be qualified during the real session trial.
 
-The pinned public [installation manual](https://github.com/noctalia-dev/umbriel/blob/b56b66ce66b4cf84d34e522d3ad63a82b215ccd9/docs/user/installation.md)
-and [configuration manual](https://github.com/noctalia-dev/umbriel/blob/b56b66ce66b4cf84d34e522d3ad63a82b215ccd9/docs/user/configuration.md)
+The pinned public [installation manual](https://github.com/noctalia-dev/umbriel/blob/a1330f28e65d08b335a328dec7e9de51f66fa92a/docs/user/installation.md)
+and [configuration manual](https://github.com/noctalia-dev/umbriel/blob/a1330f28e65d08b335a328dec7e9de51f66fa92a/docs/user/configuration.md)
 document these public launcher/readiness/configuration APIs. They are independent
 sources, not a workaround to retrieve previously denied upstream files. That
 source-access incident remains unresolved; do not retry those coordinates without
@@ -102,26 +102,32 @@ The pinned Noctalia CLI has all-dismiss but no single/latest-dismiss command. Th
 second exact difference applies only to the trial and is not general deviation
 approval.
 
-The current ledger covers all 112 Niri triggers and 111 Umbriel target chords
-(including the NX-079 drawer chord). Niri's Alt+Arrow focus shortcuts were
+The current ledger covers all 112 Niri triggers and 112 Umbriel target chords
+(114 ledger entries including the drawer and manual consolidation). Niri's Alt+Arrow focus shortcuts were
 removed by the Herdr navigation change; NX-082 does not reintroduce them.
 
 ## Translation and IPC contracts
 
 `modules/home/wm/umbriel/bindings.nix` is the executable source-to-target
 shortcut ledger. The [Drgnfly keyboard reference](keyboard-shortcuts.md#umbriel-desktop)
-lists the configured chords by task. `settings.nix` owns eight output-qualified workspace declarations,
-three unchanged mixed-DPI profiles and 17 rule dispositions. Sixteen rule blocks
+lists the configured chords by task. `settings.nix` owns eight persistent global workspace declarations,
+four unchanged output profiles and 17 rule dispositions. Sixteen rule blocks
 have candidate translations; the Drgnfly Zoom block remains unimplemented pending
 consented metadata and is not copied to direct Xwayland. Obtain consent-backed auxiliary/main/startup
 metadata before adding any Zoom predicates. Do not inherit NX-061 exceptions.
 
-`Super+1..8` uses native `workspace-switch <name>` press actions with repeat
-disabled. All eight configured names are unique, so native global name lookup
-follows workspaces between outputs without spawning a helper or taking its routing
-lock. Keep these names unique; native duplicate-name resolution is not the
-adapter's strict uniqueness check. Shifted number bindings retain the column-move
-adapter. Animation settings are independent of this shortcut-path optimization.
+Use `Super+1..5` for ordinary native switches. `Super+6..8` follows the
+unique existing external name wherever attached, even when empty. An absent,
+parked or ambiguous target does nothing. Shifted numbers move whole columns.
+
+After unplugging, wait at least half a second with only the laptop enabled.
+To keep working across all eight names, simply continue using them. To move
+their contents permanently, press `Super+Ctrl+Home` once. External terminal,
+browser and code windows join the matching main names. Attached dialogs follow
+their roots. Pinned and scratchpad windows stay separate. Layout and fullscreen
+may change. Reconnecting brings back the external names with only their new
+contents. If the batch refuses or stops partway, inspect membership before
+trying again. The watcher never invokes this action.
 
 The adapter parses bounded JSON and sends typed IPC fields. Window IDs remain
 opaque strings; titles are sanitized display labels, never commands. Browser and
@@ -142,16 +148,20 @@ disabled, all eight use the same best-external fallback. Focus, scale, DPMS and
 manual workspace moves alone do not trigger healthy reconciliation. A replacement
 on the same connector must expose an identity change or a disconnect edge.
 
-The watcher moves native whole workspaces only, checks all eight name/ID/output
-bindings before and after moves, and avoids blind replay after an uncertain reply.
-When an external output is removed or disabled, the patched compositor returns an
-empty transferred workspace to its enabled declaring output if the name is
-unambiguous there. It keeps the workspace ID and leaves the receiving workspace
-selection unchanged. Occupied workspaces continue through normal evacuation.
-If the last window closes while disconnected, Umbriel may restore an empty
-`ext-*` declaration with a new ID. It waits for native restoration to finish
-and requires a single declaring group, no stored copy and no pending displaced
-window for that name.
+The watcher checks all eight IDs and locations against the compositor before
+reserving one transfer at a time. The compositor follows the latest selection,
+including an empty workspace. A lost reply requires fresh readback. Unresolved
+reservations survive watcher restarts until the source binding or display
+generation changes. Check window continuity before unplugging and reconnecting.
+Closing the last window keeps the persistent name and ID.
+
+If duplicates appear, save work and record redacted IDs, locations and counts.
+Only Sinh may move a uniquely identified populated copy to an empty destination
+using supported controls. Verify the full map before and after each group.
+Stop and escalate if both copies contain windows, identity is uncertain or
+ambiguity persists. Never delete a copy or consolidate to repair duplicates.
+Automatic placement waits for all eight names to resolve uniquely.
+
 The watcher does not move individual windows, recreate names, or reload the compositor.
 If a name is missing or ambiguous, a source is stale, or the active mode cannot
 be verified, it waits for safe readback. A permanently missing name requires

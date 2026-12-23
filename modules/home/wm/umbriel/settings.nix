@@ -233,7 +233,8 @@ in
     # topology adapter moves ext-* at startup/hotplug; internal-only keeps all 8.
     workspace = map (name: {
       inherit name;
-      output = primary;
+      home_output = primary;
+      persistent = true;
     }) names;
     window_rule = windowRules;
     keybinds = builtins.listToAttrs (

@@ -14,7 +14,7 @@ case $mode in identity|native|integrated) ;; *) exit 2 ;; esac
 umask 077
 scenario=${NX087_SCENARIO:-forward}
 case $scenario in
-  forward|reverse|replacement|cycles|last-close|external-only) ;;
+  forward|reverse|replacement|cycles|last-close|external-only|proxy) ;;
   *) exit 2 ;;
 esac
 dir=${NX087_EVIDENCE:-$UMBRIEL_RUNTIME_DIR}/$scenario
@@ -312,6 +312,149 @@ home()
 assert members() == baseline
 selected("main-term", "main")
 assert "err" in request("status", version=2)
+if env.get("NX087_CASES") == "integrated" and env.get("NX087_SCENARIO") == "proxy":
+    import contextlib
+    import socketserver
+    import threading
+
+    # Each watcher gets the same test compositor. Keep tokens in memory only.
+    path = env["UMBRIEL_RUNTIME_DIR"] + "/relay.sock"
+    trace = []
+    accepted = []
+    auth = {}
+    fired = threading.Event()
+    resume = threading.Event()
+
+    class Relay(socketserver.StreamRequestHandler):
+        def handle(self):
+            line = self.rfile.readline(65536)
+            if not line:
+                return
+            payload = json.loads(line)
+            op = payload.get("op", payload["cmd"])
+            assert op in ("subscribe", "outputs", "workspaces", "status", "reserve", "apply")
+            trace.append(op)
+            if op == "apply" and fault == "drop" and not fired.is_set():
+                fired.set()
+                return
+            with socket.socket(socket.AF_UNIX) as upstream:
+                upstream.connect(env["UMBRIEL_SOCKET"])
+                upstream.settimeout(3 if op != "subscribe" else None)
+                if op == "apply" and timing == "before" and not accepted:
+                    choose()
+                upstream.sendall(line)
+                with upstream.makefile("rb") as stream:
+                    if op == "subscribe":
+                        try:
+                            for event in stream:
+                                self.wfile.write(event)
+                        except (BrokenPipeError, ConnectionResetError):
+                            pass
+                        return
+                    response = stream.readline(1048576)
+                    body = json.loads(response)["ok"]
+                    if op == "reserve":
+                        auth.update(token=body["token"], session=payload["state"]["session"])
+                    if op == "apply":
+                        accepted.append(body["id"])
+                        if timing == "during" and len(accepted) == 1:
+                            choose()
+                    if op == "status" and len(accepted) == 1 and timing == "after" and not fired.is_set():
+                        choose()
+                        fired.set()
+                    if not fired.is_set() and (op == fault or (fault == "readback" and op == "status" and accepted)):
+                        fired.set()
+                        if fault == "readback":
+                            resume.wait(4)
+                        return
+                    self.wfile.write(response)
+
+    class Server(socketserver.ThreadingUnixStreamServer):
+        daemon_threads = True
+
+    @contextlib.contextmanager
+    def watcher():
+        with (out / "proxy.log").open("a") as log:
+            proc = subprocess.Popen([sys.executable, "-B", env["NX087_ADAPTER"], "watch", "--primary", h1],
+                                    env={**env, "UMBRIEL_SOCKET": path, "XDG_RUNTIME_DIR": env["UMBRIEL_RUNTIME_DIR"]},
+                                    stdout=log, stderr=log)
+            try:
+                yield proc
+            finally:
+                proc.terminate()
+                proc.wait(timeout=4)
+
+    def reset():
+        for name in names[5:]:
+            if status()["state"]["bindings"][name][1] != h1:
+                msg("workspace-move-to-output", h1, name)
+        msg("workspace-switch", "main-term")
+        trace.clear()
+        accepted.clear()
+        fired.clear()
+        resume.clear()
+
+    def split():
+        return all(pair[1] == (h2 if name.startswith("ext-") else h1)
+                   for name, pair in status()["state"]["bindings"].items())
+
+    def verified():
+        wait(lambda: len(accepted) == 3 and split())
+        wait(lambda: trace[-1] == "status")
+        assert len(set(accepted)) == 3 and members() == baseline
+        with (out / "transfers.jsonl").open("a") as log:
+            print(json.dumps([fault, timing, target, accepted, trace]), file=log)
+
+    timing = target = None
+    with Server(path, Relay) as relay:
+        threading.Thread(target=relay.serve_forever, daemon=True).start()
+        for fault in ("reserve", "drop", "apply", "readback"):
+            reset()
+            with watcher():
+                assert fired.wait(5)
+                if fault != "readback":
+                    wait(lambda: trace[-1] == "status")
+            resume.set()
+            old = dict(auth)
+            with watcher() as proc:
+                if fault in ("reserve", "drop"):
+                    time.sleep(11)
+                    assert proc.poll() is None and not accepted and status()["pending"]
+                    assert trace.count("reserve") == 1 and trace.count("status") >= 4
+                    output("destroy")
+                    output("create")
+                    assert "err" in request("apply", **old)
+                else:
+                    assert "err" in request("apply", **old)
+                verified()
+        fault = None
+        for timing in ("before", "during", "after"):
+            for code, target, recipient in ((7, "ext-term", "term"), (8, "ext-browser", "browser"),
+                                             (9, "ext-code", None), (0, "chat", "chat"), (0, "main-term", "main")):
+                def choose():
+                    if code:
+                        key(code)
+                    elif target == "chat":
+                        msg("workspace-switch", target)
+                reset()
+                with watcher():
+                    verified()
+                    selected(target, recipient)
+        # Keep the real watcher subscribed across a native displaced return.
+        timing = None
+        with watcher():
+            wait(lambda: trace.count("subscribe") >= 2)
+            before = status()["attempt"]
+            output("destroy")
+            key(7)
+            selected("ext-term", "term")
+            output("create")
+            time.sleep(1)
+            assert split() and status()["attempt"] == before
+            selected("ext-term", "term")
+        relay.shutdown()
+    sys.exit(0)
+
 if debug and env.get("NX087_INCIDENT") == "1":
     def fixture(name):
         return request("fixture", fault=name)["ok"]
@@ -596,6 +739,13 @@ if [[ $mode == native ]]; then
   native_cases
   exit 0
 fi
+if [[ $mode == integrated && $scenario == proxy ]]; then
+  [[ $NX087_ADAPTER == /* && -f $NX087_ADAPTER ]]
+  [[ $UMBRIEL_RUNTIME_DIR == /tmp/umv.* && ! -L $UMBRIEL_RUNTIME_DIR ]]
+  [[ -O $UMBRIEL_SOCKET && -O $UMBRIEL_RUNTIME_DIR && ! -L $UMBRIEL_SOCKET ]]
+  native_cases
+  exit 0
+fi
 if [[ $mode == integrated ]]; then
   start_watcher
 fi
@@ -680,6 +830,10 @@ if [[ $mode == integrated ]]; then
   if [[ $scenario == replacement ]]; then target=$h3; fi
   await_split "$target"
   integrated_keys "$target"
+  if [[ $scenario == forward ]]; then
+    env -u UMBRIEL_SOCKET -u WAYLAND_DISPLAY NX087_SCENARIO=proxy \
+      bash "$UMBRIEL_REPO/tests/harness/check.sh" "$UMBRIEL" workspace/nx087_resume_identity
+  fi
 fi
 
 # Each independent order needs a clean compositor, including its parked state.

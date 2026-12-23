@@ -38,6 +38,15 @@ pkgs.runCommand "umbriel-trial" { nativeBuildInputs = [ pkgs.python3 ]; } ''
     python3 -c 'from pathlib import Path; print(Path("diagnostics.json").read_text())'
     exit 1
   fi
+  sed 's/workspace-switch-existing ext-term/workspace-switch-existing main-term/' ${
+    home.xdg.configFile."umbriel/config.toml".source
+  } > invalid.toml
+  if ${trial.programs.umbriel.package}/bin/umbriel config validate -c "$PWD/invalid.toml" --json > invalid.json; then
+    exit 1
+  else
+    echo "invalid selector exit $?"
+  fi
+  python3 -c 'import json; d=json.load(open("invalid.json")); assert not d["valid"] and d["diagnostics"]; print(d)'
   python3 -B ${./test-parity.py} \
     ${home.xdg.configFile."umbriel/config.toml".source} ${manifest} \
     ${../../modules/home/wm/niri/niri_config/config.kdl} \
@@ -71,6 +80,7 @@ pkgs.runCommand "umbriel-trial" { nativeBuildInputs = [ pkgs.python3 ]; } ''
   python3 -c 'import subprocess,sys; r=subprocess.run([sys.argv[1], "--help"], capture_output=True, text=True); text=r.stdout+r.stderr; assert r.returncode == 1 and "Usage: swaylock" in text and "--ready-fd" in text; v=subprocess.check_output([sys.argv[1], "--version"], text=True); assert v.strip() == "swaylock version 1.8.6"' ${pkgs.swaylock}/bin/swaylock
   test -e ${inputs.self.checks.${pkgs.stdenv.hostPlatform.system}.umbriel-session-wiring}
   mkdir "$out"
+  cp invalid.json "$out/invalid-diagnostics.json"
   cp diagnostics.json "$out/config-diagnostics.json"
-  echo '112 Niri source triggers, 111 Umbriel target chords (including NX-079), 17 rule dispositions, 8 workspaces; negative fixtures, file drawer behavior and native configs checked; live parity/UAT unverified.' > "$out/summary"
+  echo '112 Niri source triggers, 112 Umbriel target chords (including NX-079 and NX-087), 17 rule dispositions, 8 workspaces; negative fixtures, file drawer behavior and native configs checked; live parity/UAT unverified.' > "$out/summary"
 ''

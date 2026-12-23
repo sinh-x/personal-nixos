@@ -75,8 +75,8 @@
     };
 
     # NX-077: optional Drgnfly trial; retain each upstream's own dependency pins.
-    umbriel.url = "github:noctalia-dev/umbriel/b56b66ce66b4cf84d34e522d3ad63a82b215ccd9";
-    noctalia.url = "github:noctalia-dev/noctalia/30254799f51c6bdb06fa21936e36214c93a455b5";
+    umbriel.url = "github:noctalia-dev/umbriel/a1330f28e65d08b335a328dec7e9de51f66fa92a";
+    noctalia.url = "github:noctalia-dev/noctalia/454e206ebf0303e69e9ad491cd95cf00dbd01055";
 
     # Mandara candidate: keep the current shell until parity is qualified.
     mandara = {

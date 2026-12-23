@@ -6,7 +6,6 @@ import contextlib
 import fcntl
 import json
 import os
-import re
 import select
 import shlex
 import socket
@@ -18,12 +17,6 @@ import unicodedata
 
 
 NAMES = ("main-term", "main-browser", "main-code", "chat", "email", "ext-term", "ext-browser", "ext-code")
-# NX-084: only roaming external names may have a redundant laptop declaration retired.
-RECOVERABLE = ("ext-term", "ext-browser", "ext-code")
-GUARD_FLAGS = ("named", "active", "previous", "transferred", "displaced", "declaration", "launch_reserved",
-               "layout_override")
-GUARD_COUNTS = ("window_count", "view_count")
-NATIVE_REASON = re.compile(r"[a-z' ]{1,80}")
 BROWSERS = frozenset(("vivaldi", "vivaldi-stable", "zen", "zen-twilight", "google-chrome", "google-chrome-stable", "com.google.chrome"))
 MAX_REPLY = 1024 * 1024
 SETTLE_SECONDS = 0.5
@@ -82,16 +75,6 @@ class IPC:
         if not isinstance(reply, dict) or set(reply) != {"ok"}:
             raise InvalidState("compositor rejected request or returned invalid JSON")
         return reply["ok"]
-
-    def guarded(self, command, args):
-        """A guarded native command: ("ok", value) or ("refused", reason). Anything else is unconfirmed."""
-        reply = self.exchange({"cmd": command, "args": args})
-        if isinstance(reply, dict) and set(reply) == {"ok"}:
-            return "ok", reply["ok"]
-        if (isinstance(reply, dict) and set(reply) == {"err", "generation"} and isinstance(reply["err"], str)
-                and reply["err"].startswith("refused: ") and type(reply["generation"]) is int):
-            return "refused", reply["err"][len("refused: "):]
-        raise InvalidState("compositor rejected request or returned invalid JSON")
 
     def query(self, command):
         return self.request({"cmd": command})
@@ -182,7 +165,7 @@ def placement_projection(value):
             ):
                 current = [item for item in modes if item["current"]]
                 if len(current) == 1:
-                    size = (current[0].get("width"), current[0].get("height"))
+                    size = tuple(current[0].get(key) for key in ("width", "height", "refresh_mhz"))
                     if all(type(dimension) is int and dimension > 0 for dimension in size):
                         mode = size
         result.append((entry["name"], identity or None, enabled, mode))
@@ -199,7 +182,7 @@ def placement_targets(projection, primary):
 
     # No guess from advertised modes, scaled geometry, or focus.
     def rank(name):
-        width, height = enabled[name]
+        width, height, _ = enabled[name]
         return (-width * height, name)
 
     destination = min(external, key=rank) if external else primary
@@ -229,10 +212,12 @@ def workspaces(ipc):
 def workspace_inventory(value):
     result = inventory(value, "id", {"id", "name", "named", "index", "output", "focused"})
     for entry in result:
-        identifier(entry["output"])
         identifier(entry["name"])
-        if type(entry["named"]) is not bool or type(entry["focused"]) is not bool:
+        if any(type(entry.get(key)) is not bool for key in ("named", "focused", "active")):
             raise InvalidState("invalid workspace flags")
+        if entry["output"] is None and entry["index"] is None and not entry["active"] and not entry["focused"]:
+            continue
+        identifier(entry["output"])
         if type(entry["index"]) is not int or entry["index"] < 1:
             raise InvalidState("invalid workspace position")
     return result
@@ -242,7 +227,7 @@ def resolve_named(entries, name):
     if name not in NAMES:
         raise InvalidState("unknown named workspace")
     matches = [entry for entry in entries if entry["named"] and entry["name"] == name]
-    if len(matches) != 1:
+    if len(matches) != 1 or matches[0]["output"] is None:
         raise InvalidState(f"missing or ambiguous named workspace: {name}")
     return matches[0]
 
@@ -252,7 +237,7 @@ def named(ipc, name):
 
 
 def focus_workspace(ipc, workspace):
-    ipc.action("workspace-switch", workspace=workspace["name"], output=workspace["output"])
+    ipc.action("workspace-switch", workspace=workspace["name"])
 
 
 def route(ipc, name, move=False):
@@ -261,7 +246,7 @@ def route(ipc, name, move=False):
     if workspace["output"] not in before or topology(ipc) != before:
         raise InvalidState("topology changed before workspace action")
     ipc.action("column-move-to-workspace" if move else "workspace-switch",
-               workspace=name, output=workspace["output"])
+               workspace=name)
 
 
 def smart_spawn(ipc, kind, primary="eDP-1", browser=None):
@@ -297,7 +282,14 @@ def smart_spawn(ipc, kind, primary="eDP-1", browser=None):
 
 
 def windows(ipc):
-    return inventory(ipc.query("windows"), "id", {"id", "app_id", "title", "workspace", "column", "row", "floating"})
+    result = inventory(ipc.query("windows"), "id", {"id", "app_id", "title", "workspace", "column", "row", "floating"})
+
+    for entry in result:
+        if (any(not isinstance(entry[k], str) for k in ("workspace", "app_id", "title"))
+                or type(entry["floating"]) is not bool
+                or any(type(entry[k]) is not int for k in ("column", "row"))):
+            raise InvalidState("invalid window fields")
+    return result
 
 
 def eligible(entry, kind):
@@ -402,149 +394,66 @@ def verify_targets(current, targets):
             raise InvalidState(f"workspace has not reached placement target: {name}")
 
 
-def guard_inventory(value):
-    if not isinstance(value, dict) or set(value) != {"generation", "workspaces"}:
-        raise InvalidState("invalid recovery inventory")
-    generation = value["generation"]
-    if type(generation) is not int or generation < 0:
-        raise InvalidState("invalid recovery inventory")
-    entries = inventory(value["workspaces"], "id", {"id", "name", "index", "output", *GUARD_FLAGS, *GUARD_COUNTS})
-    for entry in entries:
-        identifier(entry["output"])
-        identifier(entry["name"])
-        if (any(type(entry[flag]) is not bool for flag in GUARD_FLAGS)
-                or any(type(entry[count]) is not int or entry[count] < 0 for count in GUARD_COUNTS)):
-            raise InvalidState("invalid recovery inventory")
-    return generation, entries
+def placement_request(ipc, op, **fields):
+    reply = ipc.request({"cmd": "workspace-placement", "version": 1, "op": op, **fields})
+    keys = {
+        "status": {"ready", "state", "pending", "status"},
+        "reserve": {"token"},
+        "apply": {"id", "destination"},
+    }
+    if (not isinstance(reply, dict) or set(reply) != keys[op] | {"version", "attempt"}
+            or type(reply["version"]) is not int or reply["version"] != 1
+            or type(reply["attempt"]) is not int or reply["attempt"] < 0):
+        raise InvalidState("invalid placement protocol reply")
+    return reply
 
 
-def duplicate_groups(entries):
-    groups = {}
-    for entry in entries:
-        if entry["named"]:
-            groups.setdefault(entry["name"], []).append(entry)
-    return {name: copies for name, copies in groups.items() if len(copies) > 1}
-
-
-def recovery_candidate(generation, entries, projection, targets, primary):
-    """Pre-qualify one redundant declaration. The compositor re-checks every guard in one turn."""
-    groups = duplicate_groups(entries)
-    if len(groups) != 1:
-        raise InvalidState("duplicate workspace names are not one recoverable group")
-    ((name, copies),) = groups.items()
-    if name not in RECOVERABLE or len(copies) != 2:
-        raise InvalidState(f"duplicate named workspace is not recoverable: {name}")
-    for other in NAMES:
-        if other != name and sum(entry["named"] and entry["name"] == other for entry in entries) != 1:
-            raise InvalidState(f"missing or ambiguous named workspace: {other}")
-    enabled = {output for output, _, active, _ in projection if active}
-    target = targets[name]
-    if primary not in enabled or target == primary:
-        raise InvalidState(f"duplicate named workspace has no external owner: {name}")
-    survivors = [entry for entry in copies if entry["output"] == target]
-    redundant = [entry for entry in copies if entry["output"] == primary]
-    if len(survivors) != 1 or len(redundant) != 1:
-        raise InvalidState(f"duplicate named workspace is not split between target and laptop: {name}")
-    survivor, extra = survivors[0], redundant[0]
-    # Lineage comes from native flags set by real materialization/transfer, never from equal names.
-    if not survivor["transferred"] or survivor["displaced"] or survivor["view_count"] < 1:
-        raise InvalidState(f"survivor is not a proven work-bearing transferred owner: {name}")
-    if (not extra["declaration"] or extra["view_count"] or extra["window_count"]
-            or any(extra[flag] for flag in ("transferred", "displaced", "active", "previous", "launch_reserved",
-                                            "layout_override"))):
-        raise InvalidState(f"duplicate is not a proven inert declaration: {name}")
-    request = (name, survivor["id"], survivor["output"], extra["id"], extra["output"], str(generation))
-    return request, survivor
-
-
-class DeclarationRecovery:
-    """At most one native retirement per qualifying state. Never replay an unconfirmed or refused request."""
-
-    def __init__(self):
-        self.attempted = None
-
-    def reconcile(self, ipc, projection, targets, primary):
-        try:
-            generation, entries = guard_inventory(ipc.query("workspace-inventory"))
-        except InvalidState:
-            # Stock compositor or malformed reply: block as before, with no fallback action.
-            raise InvalidState("duplicate named workspace; native recovery unavailable") from None
-        if not duplicate_groups(entries):
-            return None
-        request, survivor = recovery_candidate(generation, entries, projection, targets, primary)
-        name, survivor_id, survivor_output, redundant_id, _, _ = request
-        # The generation is part of the request: any native workspace or output change makes a fresh one.
-        if self.attempted == (projection, request):
-            raise InvalidState(f"unconfirmed recovery; refusing unchanged replay: {name}")
-        self.attempted = (projection, request)
-        status, detail = ipc.guarded("workspace-retire-redundant", list(request))
-        if status == "refused":
-            reason = detail if NATIVE_REASON.fullmatch(detail) else "unrecognized reason"
-            raise InvalidState(f"native recovery refused ({reason}): {name}")
-        if (not isinstance(detail, dict) or detail.get("retired_id") != redundant_id
-                or detail.get("survivor_id") != survivor_id or detail.get("survivor_output") != survivor_output):
-            raise InvalidState(f"unconfirmed recovery reply: {name}")
-        _, after = guard_inventory(ipc.query("workspace-inventory"))
-        kept = [entry for entry in after if entry["id"] == survivor_id]
-        if (duplicate_groups(after) or len(kept) != 1
-                or any(kept[0][field] != survivor[field]
-                       for field in ("name", "named", "output", "transferred", "view_count", "window_count"))):
-            raise InvalidState(f"recovery readback failed: {name}")
-        self.attempted = None
-        return name
+def placement_status(ipc, projection):
+    current, _ = placement_snapshot(ipc, projection)
+    reply = placement_request(ipc, "status")
+    state = reply["state"]
+    modes = {name: list(mode) for name, _, enabled, mode in projection if enabled}
+    expected = {name: list(pair) for name, pair in bindings(current).items()}
+    if (not isinstance(state, dict) or set(state) != {"session", "generation", "projection", "bindings"}
+            or type(state["generation"]) is not int or state["generation"] < 0
+            or state["bindings"] != expected or state["projection"] != modes
+            or any(type(v) is not int for mode in state["projection"].values() for v in mode)):
+        raise InvalidState("placement state disagrees with inventory")
+    identifier(state["session"])
+    if reply["pending"] is True:
+        raise InvalidState("pending placement held by compositor")
+    if reply["pending"] is not False or reply["ready"] is not True or reply["status"] not in ("idle", "applied"):
+        raise InvalidState("placement unavailable")
+    return reply
 
 
 class WorkspaceMoves:
-    def __init__(self, log=None):
-        self.uncertain = None
-        self.recovery = DeclarationRecovery()
-        self.log = log
-
     def reconcile(self, ipc, projection, primary):
         targets = placement_targets(projection, primary)
-        if any(name in NAMES for name in duplicate_groups(workspaces(ipc))):
-            retired = self.recovery.reconcile(ipc, projection, targets, primary)
-            if retired is not None and self.log is not None:
-                self.log(f"retired redundant declaration: {retired}")
-        current, focus = placement_snapshot(ipc, projection)
-        expected = bindings(current)
-        original = next((name for name, (ws_id, _) in expected.items() if ws_id == focus), None)
-        restore = original is not None
-        moved = False
-        if self.uncertain is not None:
-            previous, name, binding = self.uncertain
-            if (previous, binding) == (projection, expected[name]):
-                raise InvalidState(f"unconfirmed native move; refusing unchanged replay: {name}")
-            self.uncertain = None
-
-        for name, target in targets.items():
-            ws_id, source = expected[name]
-            if source == target:
+        status = placement_status(ipc, projection)
+        for name, destination in targets.items():
+            state = status["state"]
+            workspace_id, source = state["bindings"][name]
+            if source == destination:
                 continue
-            # Each iteration starts with a fresh all-name readback (the preflight
-            # or the previous move's readback). Native actions can still race it.
-            self.uncertain = (projection, name, (ws_id, source))
-            ipc.action("workspace-move-to-output", destination=target, workspace=name, output=source)
-            current, next_focus = placement_snapshot(ipc, projection)
-            expected[name] = (ws_id, target)
-            observed = bindings(current)
-            if observed[name] == expected[name]:
-                self.uncertain = None
-            for candidate in NAMES:
-                if observed[candidate] != expected[candidate]:
-                    raise InvalidState(f"workspace identity or output changed during move: {candidate}")
-            # Focus may be unchanged or follow the moved workspace. Anything
-            # else is not ours to undo, including ambiguous focus.
-            restore = restore and next_focus is not None and next_focus in (focus, ws_id)
-            focus = next_focus
-            moved = True
-
-        verify_targets(current, targets)
-        if moved and restore and focus != current[original]["id"]:
-            focus_workspace(ipc, current[original])
-            after, _ = placement_snapshot(ipc, projection)
-            if bindings(after) != expected:
-                raise InvalidState("workspace bindings changed during focus restoration")
+            # Never retain a capability beyond this pass. Even on transport loss
+            # read fresh state before yielding to the watcher's bounded retry.
+            try:
+                reserved = placement_request(ipc, "reserve", state=state, name=name, destination=destination)
+                if reserved["attempt"] != status["attempt"] + 1:
+                    raise InvalidState("unexpected reservation attempt")
+                applied = placement_request(ipc, "apply", session=state["session"], token=identifier(reserved["token"]))
+                if (applied["attempt"] != reserved["attempt"] or applied["id"] != workspace_id
+                        or applied["destination"] != destination):
+                    raise InvalidState("unexpected placement receipt")
+            finally:
+                status = placement_status(ipc, projection)
+            expected = state["bindings"] | {name: [workspace_id, destination]}
+            if (status["state"] != state | {"bindings": expected}
+                    or status["attempt"] != applied["attempt"] or status["status"] != "applied"):
+                raise InvalidState("placement changed during transfer")
+        if any(status["state"]["bindings"][name][1] != dest for name, dest in targets.items()):
+            raise InvalidState("incomplete placement")
 
 
 @contextlib.contextmanager
@@ -589,7 +498,7 @@ class WorkspaceWatcher:
         self.clock = clock
         self.log = log
         self.settle = TopologySettle()
-        self.moves = WorkspaceMoves(log)
+        self.moves = WorkspaceMoves()
         self.availability = None
         self.retry = None
         self.blocked = False

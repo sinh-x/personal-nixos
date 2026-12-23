@@ -15,8 +15,7 @@ let
     inputs.umbriel.packages.${pkgs.stdenv.hostPlatform.system}.default.overrideAttrs
       (old: {
         patches = (old.patches or [ ]) ++ [
-          ./patches/nx-084-retire-redundant-declaration.patch
-          ./patches/return-empty-workspace-transfers.patch
+          ./patches/nx-087-global-workspaces.patch
         ];
       });
 

@@ -45,9 +45,7 @@ let
   watcher = home.systemd.user.services.screenshot-watcher;
   niri = trial.modules.wm.niri;
   greeter = trial.services.greetd.settings;
-  # NX-084: one locally patched build of the pinned input for every consumer.
-  retirePatch = ../../modules/nixos/wm/umbriel/patches/nx-084-retire-redundant-declaration.patch;
-  emptyTransferPatch = ../../modules/nixos/wm/umbriel/patches/return-empty-workspace-transfers.patch;
+  placementPatch = ../../modules/nixos/wm/umbriel/patches/nx-087-global-workspaces.patch;
   stockUmbriel = inputs.umbriel.packages.${pkgs.stdenv.hostPlatform.system}.default;
   umbrielPackage = trial.programs.umbriel.package;
   otherHosts = map (name: inputs.self.nixosConfigurations.${name}.config) [
@@ -75,8 +73,7 @@ assert trial.programs.umbriel.enable;
 assert
   umbrielPackage.patches == (stockUmbriel.patches or [ ])
   ++ [
-    retirePatch
-    emptyTransferPatch
+    placementPatch
   ];
 assert umbrielPackage.src == stockUmbriel.src;
 assert umbrielPackage.outPath != stockUmbriel.outPath;
