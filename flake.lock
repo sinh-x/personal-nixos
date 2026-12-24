@@ -2798,6 +2798,19 @@
         "type": "github"
       }
     },
+    "pa-hook-runtime": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-lKqlxiJ4mX9t6JL7wMiaz6GLlTEPVC/4Sew73zT5OA4=",
+        "type": "file",
+        "url": "file:///home/sinh/.local/share/pa-platform/hook-inputs/d02/runtime.tar"
+      },
+      "original": {
+        "narHash": "sha256-lKqlxiJ4mX9t6JL7wMiaz6GLlTEPVC/4Sew73zT5OA4=",
+        "type": "file",
+        "url": "file:///home/sinh/.local/share/pa-platform/hook-inputs/d02/runtime.tar"
+      }
+    },
     "pa-platform": {
       "inputs": {
         "nixpkgs": [
@@ -2807,14 +2820,18 @@
         "properPiExtensions": "properPiExtensions"
       },
       "locked": {
-        "lastModified": 1798095942,
-        "narHash": "sha256-BkA259jrDUazHBuh5YIvdzPcRQTbtqwTgJA8OCKFB8Y=",
-        "path": "/home/sinh/git-repos/sinh-x/tools/pa-platform",
-        "type": "path"
+        "lastModified": 1798095694,
+        "narHash": "sha256-Xr6ItGgs2RJvi1Y2wFFG4lhmY5ZGnlCljaPOvQAZSQk=",
+        "ref": "develop",
+        "rev": "f12f04db12fdcfd75c525515819947cb788e559a",
+        "revCount": 1180,
+        "type": "git",
+        "url": "file:///home/sinh/git-repos/sinh-x/tools/pa-platform"
       },
       "original": {
-        "path": "/home/sinh/git-repos/sinh-x/tools/pa-platform",
-        "type": "path"
+        "ref": "develop",
+        "type": "git",
+        "url": "file:///home/sinh/git-repos/sinh-x/tools/pa-platform"
       }
     },
     "personal-google-mcp": {
@@ -3036,6 +3053,7 @@
         "nixpkgs-gurk": "nixpkgs-gurk",
         "noctalia": "noctalia",
         "opencode": "opencode",
+        "pa-hook-runtime": "pa-hook-runtime",
         "pa-platform": "pa-platform",
         "personal-google-mcp": "personal-google-mcp",
         "pre-commit-hooks-nix": "pre-commit-hooks-nix",

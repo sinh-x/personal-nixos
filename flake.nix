@@ -116,8 +116,16 @@
     };
 
     pa-platform = {
-      url = "/home/sinh/git-repos/sinh-x/tools/pa-platform";
+      url = "git+file:///home/sinh/git-repos/sinh-x/tools/pa-platform?ref=develop";
       inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    # PAP-482: the release owner supplies this archive independently of PA updates.
+    pa-hook-runtime = {
+      type = "file";
+      url = "file:///home/sinh/.local/share/pa-platform/hook-inputs/d02/runtime.tar";
+      narHash = "sha256-lKqlxiJ4mX9t6JL7wMiaz6GLlTEPVC/4Sew73zT5OA4=";
+      flake = false;
     };
 
     timestamp-timelapse = {

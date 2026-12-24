@@ -44,6 +44,7 @@ in
   imports = [
     ./global
     ./niri-extras.nix
+    ./pa-hooks
   ];
 
   home = {

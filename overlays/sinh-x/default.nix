@@ -81,6 +81,10 @@ _final: prev:
     inputs.learning-management-tools.packages.${prev.stdenv.hostPlatform.system}.default;
 
   pa-platform = inputs.pa-platform.lib.mkPaPlatform prev.stdenv.hostPlatform.system {
+    hookInstallation = {
+      authority = "/home/sinh/.local/state/pa-platform/hook-authority";
+      purpose = "installation";
+    };
     enablePiVimMode = true;
     enableProperBase = false;
     enableGhAxi = true;
