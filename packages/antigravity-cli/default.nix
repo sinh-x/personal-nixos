@@ -7,11 +7,11 @@
 }:
 stdenvNoCC.mkDerivation rec {
   pname = "antigravity-cli";
-  version = "1.6.0";
+  version = "1.6.3";
 
   src = fetchurl {
     url = "https://github.com/google-antigravity/antigravity-cli/releases/download/${version}/agy_cli_linux_x64.tar.gz";
-    hash = "sha256-+of5ctKExpzC2tLtPwgMej7yKTq0l5isbzOKzX24tMY=";
+    hash = "sha256-GJbeahQw0dPSRB2sunZ1D6HFJRhqy3vbpP0aF9cnQX0=";
   };
 
   nativeBuildInputs = [
