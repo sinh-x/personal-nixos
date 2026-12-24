@@ -22,8 +22,7 @@ from runtime import Refused, Runtime
 
 SCREENSHOT_FLAGS = (
     "--annotate", "--no-skip-annotate-on-copy-save", "--no-save-to-file", "--no-copy-to-clipboard",
-    "--no-pipe-to-command", "--no-copy-on-close",
-    "--no-close-on-copy", "--no-close-on-save", "--format", "png",
+    "--no-pipe-to-command", "--format", "png",
 )
 
 

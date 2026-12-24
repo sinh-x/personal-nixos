@@ -220,10 +220,11 @@ class ControlFixtures(unittest.TestCase):
             capture.screenshot(kind, run=lambda argv, **_kwargs: calls.append(argv), directory="/fixture/screenshots")
             self.assertEqual(len(calls), 1)
             self.assertEqual(calls[0][:3], ["noctalia", "msg", target])
-            for flag in capture.SCREENSHOT_FLAGS:
-                self.assertIn(flag, calls[0])
-            for forbidden in ("--save-to-file", "--copy-to-clipboard", "--pipe-to-command", "--copy-on-close"):
-                self.assertNotIn(forbidden, calls[0])
+            self.assertEqual(calls[0][3:], [
+                "--annotate", "--no-skip-annotate-on-copy-save", "--no-save-to-file",
+                "--no-copy-to-clipboard", "--no-pipe-to-command", "--format", "png",
+                "--directory", "/fixture/screenshots",
+            ])
 
     def test_capture_cancel_and_delays(self):
         for selection in ("", "custom\n", "-1\n", "99\n"):

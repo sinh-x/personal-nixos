@@ -139,7 +139,9 @@ assert noctalia["wallpaper"]["directory"] == "/home/sinh/Pictures/Wallpapers"
 assert not noctalia["lockscreen"]["enabled"]
 assert not noctalia["shell"]["polkit_agent"]
 assert noctalia["shell"]["clipboard_auto_paste"] == "off"
-for name in ("save_to_file", "copy_to_clipboard", "pipe_to_command", "copy_on_close", "close_on_copy", "close_on_save"):
+for name in ("copy_on_close", "close_on_copy", "close_on_save"):
+    assert name not in noctalia["shell"]["screenshot"]
+for name in ("save_to_file", "copy_to_clipboard", "pipe_to_command"):
     assert noctalia["shell"]["screenshot"][name] is False
 assert noctalia["shell"]["screenshot"]["annotate"] is True
 assert noctalia["shell"]["screenshot"]["format"] == "png"

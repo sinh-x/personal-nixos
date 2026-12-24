@@ -41,9 +41,6 @@ in
       save_to_file = false;
       copy_to_clipboard = false;
       pipe_to_command = false;
-      copy_on_close = false;
-      close_on_copy = false;
-      close_on_save = false;
       directory = "${homeDirectory}/Pictures/Screenshots";
       format = "png";
     };
