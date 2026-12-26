@@ -374,6 +374,9 @@ let
     "Faro Cafe 5G" = {
       pskRaw = "ext:hcm_faro";
     };
+    "Kim Son" = {
+      pskRaw = "ext:qn_nhanoi";
+    };
 
     # Open networks (no password)
     "TOCEPO" = { };
