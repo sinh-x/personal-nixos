@@ -2820,11 +2820,11 @@
         "properPiExtensions": "properPiExtensions"
       },
       "locked": {
-        "lastModified": 1798095694,
-        "narHash": "sha256-Xr6ItGgs2RJvi1Y2wFFG4lhmY5ZGnlCljaPOvQAZSQk=",
+        "lastModified": 1798327453,
+        "narHash": "sha256-6mbQ2nIe1WPBQCuHgtUIY8FdZXTWyofv5+6A7v9Q2gY=",
         "ref": "develop",
-        "rev": "f12f04db12fdcfd75c525515819947cb788e559a",
-        "revCount": 1180,
+        "rev": "fe938a83bb8f2b98d58e4c9113d3b2d6d4ace140",
+        "revCount": 1188,
         "type": "git",
         "url": "file:///home/sinh/git-repos/sinh-x/tools/pa-platform"
       },
